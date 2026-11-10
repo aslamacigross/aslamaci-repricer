@@ -23,6 +23,7 @@ const { productsRoutes } = require("./routes/products.routes");
 const { costsRoutes } = require("./routes/costs.routes");
 const { costIntegrityRoutes } = require("./routes/cost-integrity.routes");
 const { repricerRoutes } = require("./routes/repricer.routes");
+const { sendingRecoveryRoutes } = require("./routes/sending-recovery.routes");
 const { systemRoutes } = require("./routes/system.routes");
 const { financeRoutes } = require("./routes/finance.routes");
 const {
@@ -211,6 +212,7 @@ function createApp(container = createContainer()) {
   app.use("/api", costIntegrityRoutes(container));
   app.use("/api", mappingAutomationRoutes(container));
   app.use("/api", repricerRoutes(container));
+  app.use("/api", sendingRecoveryRoutes(container));
   app.use("/api", financeRoutes(container));
   app.use("/api", pimRoutes(container));
   app.use("/api", publicationRoutes(container));
