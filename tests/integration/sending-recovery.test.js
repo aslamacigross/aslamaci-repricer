@@ -110,7 +110,7 @@ test("matching old target market price is NOT proof of successful POST", async (
   const p = await service.preview({ actionId: 1 });
   assert.equal(p.market.price, 105);
   assert.equal(p.externalSubmissionOutcome, "UNKNOWN");
-  assert.ok(p.blockers.includes("UNKNOWN_OUTCOME_TERMINAL_STATE_NOT_DEFINED"));
+  assert.ok(p.blockers.includes("EXECUTOR_OWNERSHIP_SCHEMA_REQUIRED"));
 });
 test("batch receipt alone never terminalizes action", async () => {
   await db.query(

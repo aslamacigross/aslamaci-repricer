@@ -32,11 +32,12 @@ outcome. A batch ID alone is not a verified external outcome either.
 
 ## Remaining safety boundaries
 
-The current status column is unconstrained TEXT, but arbitrary new text does not
-establish a terminal UNKNOWN outcome contract across API/UI/reporting consumers.
-FAILED must not silently mean "never submitted"; SUCCESS requires evidence.
-No migration is added or applied. A future explicit outcome/status contract may
-require a migration; that decision requires separate approval before proceeding.
+FAZ 2D.14 adds an explicit RECONCILED_UNKNOWN reader/terminal-guard contract;
+FAILED must not silently mean "never submitted", and SUCCESS requires evidence.
+Generic writers cannot create that status. Ownership and reconciliation receipts
+still require schema and a shared execution protocol before a writer is safe.
+Only an unregistered migration proposal is included under docs/migrations;
+no migration is registered or applied. See sending-recovery-state-contract.md.
 
 Current executors commit SENDING before remote submission and have no cross-process
 recovery exclusion/fencing contract. A preview cannot safely fence a worker that

@@ -4,7 +4,7 @@ const { AppError } = require("../utils/errors");
 // Diagnostic threshold, NOT a lease, permission to close, or proof of non-delivery.
 const CANDIDATE_AGE_MS = 60 * 60 * 1000;
 const GAPS = [
-  "UNKNOWN_OUTCOME_TERMINAL_STATE_NOT_DEFINED",
+  "EXECUTOR_OWNERSHIP_SCHEMA_REQUIRED",
   "EXECUTOR_FENCING_NOT_AVAILABLE",
   "RECONCILIATION_MUTATION_NOT_IMPLEMENTED",
 ];

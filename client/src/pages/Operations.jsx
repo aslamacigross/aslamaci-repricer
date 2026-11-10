@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import recoveryStatus from "../../../shared/sending-recovery-status.json";
 import {
   CartesianGrid,
   Legend,
@@ -1067,7 +1068,9 @@ function Actions({ notify, marketplace }) {
       label: "Durum",
       render: (r) => (
         <Badge tone={toneFor(r.display_status || r.status)}>
-          {r.display_status || r.status}
+          {(r.display_status || r.status) === recoveryStatus.status
+            ? recoveryStatus.label
+            : r.display_status || r.status}
         </Badge>
       ),
     },
@@ -1158,6 +1161,7 @@ function Actions({ notify, marketplace }) {
             "REJECTED",
             "EXPIRED",
             "REVERTED",
+            recoveryStatus.status,
           ].map((x) => (
             <option key={x}>{x}</option>
           ))}

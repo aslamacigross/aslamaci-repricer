@@ -1,0 +1,11 @@
+{
+  "status": "RECONCILED_UNKNOWN",
+  "externalSubmissionOutcome": "UNKNOWN",
+  "terminal": true,
+  "sendable": false,
+  "retryable": false,
+  "countsAsSuccess": false,
+  "countsAsFailure": false,
+  "label": "Uzlaştırıldı — dış sonuç belirsiz",
+  "tone": "warning"
+}
