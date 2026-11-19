@@ -1,5 +1,63 @@
 # Implementation Status
 
+## Onaylı stratejik yol haritası — 19 Kasım 2026 / FAZ 2D.31A
+
+Bu bölüm güncel öncelik sırasıdır. Aşağıdaki tarihsel teslim/test kayıtları
+korunur; eski ortam, sürüm ve tamamlanma ifadeleri bugünkü canlı durum olarak
+kullanılmaz. Yüzdesel proje tamamlanma tahmini ölçülmüş kabul metriği değildir.
+
+### Önce ERP 3.0 tamamlanacak
+
+1. HB ekonomik doğruluğu ve katalog ölçeklendirmesi: OFF altyapı canlı;
+   şema/SHADOW adayının yerel doğrulaması, taze kanıt ve ayrı aktivasyon onayları gerekli.
+2. File Market fiziksel ürün seçimi: dört kart / bir kayıt ekran kanıtı korunur;
+   exact modal/API kök nedeni ve bağımsız minimal düzeltme gerekli.
+3. Gratis stok dışı katalog kimliği/mapping ve Gold & Platinum teklifleri.
+4. Finance gerçek katkı kârı ve aynı orderID kohortu doğruluğu.
+5. Repricer güvenliği, tarihsel recovery ve kalıcı dispatch gate/bounded drain/fencing.
+6. Rossmann izinli veri erişimi ve supplier veri bütünlüğü.
+7. Repricer V3 final optimizasyonu; ekonomik güvenlik ön koşuldur.
+8. Performans, storage, backup, log ve final sistem kabulü.
+
+File Market ve Gratis bağımsız branch/worktree ile güncel canonical release'ten
+ilerleyebilir; HB katalog ölçeklendirmesinin tamamlanmasını beklemek zorunda değildir.
+Ortak Products/CostSelector değişiklikleri merge öncesi birlikte sınanır.
+Ayrı işler tek büyük branch'te birleştirilmez. Yeni kapsam ERP 3.0 kapanışını geciktirmemeli.
+
+### ERP 3.0 sonrası — pazaryeri genişlemesi
+
+N11, Pazarama, PTTAVM, İdefix, Amazon TR ve Ozon entegrasyonları; güvenilir
+ortak ERP altyapısının modüler kullanımı. Mevcut parked branch'ler korunur.
+
+### ERP 3.5 — ticari zekâ
+
+Fiyat esnekliği, müşteri davranışı, toplam katkı kârı optimizasyonu, hero ürün
+keşfi, tedarik fırsatları, gün/saat/sezon ve pazaryerleri arası ticari strateji.
+Bu fazda uygulanmaz.
+
+### ERP 4.0 — otonom e-ticaret yönetimi
+
+Fiziki operasyonlar dışında, kullanıcının tanımladığı ekonomik ve operasyonel
+sınırlar içinde kendini optimize eden işletme. Başarı ölçütleri: daha yüksek
+toplam katkı kârı, daha az fiziki operasyon/yönetim mesaisi, daha düşük ticari
+risk ve sürdürülebilir ölçek. Bu fazda uygulanmaz.
+
+### Açık korumalar / tamamlandı sayılmayacak işler
+
+Harras P0; #54910/#95699/#1118735 ve uzun belirsiz #1559598/#1490882;
+günlük fiyat düşüş limiti politikası; Trendyol fiyat salınımı; Finance kohortu;
+Gratis iki sorunu; Rossmann 403; File Market ekran kanıtları; shutdown/drain,
+ownership/fencing ve dış POST–DB atomikliği. Yaşa bağlı terminalizasyon veya
+eski hedefi yeniden POST etme yok. Manuel SKU, reçete, mapping ve supplier
+kaynakları korunur. IMAGE_FETCH_FAILED/502 ve pg concurrent-query uyarıları
+ayrı düşük öncelikli incelemedir; UI kökenli oldukları kanıtlanmadı.
+
+HB şema/aktivasyon planı: [HB schema & SHADOW readiness](docs/hb-schema-shadow-readiness.md).
+Canlı migration, fiyat yetkisi, canonical merge/push/deploy ve aktivasyonlar ayrı onay gerektirir.
+
+---
+
+
 Son güncelleme: 2026-07-21 (Europe/Istanbul)
 
 ## Çoklu Pazaryeri İşletim Sistemi

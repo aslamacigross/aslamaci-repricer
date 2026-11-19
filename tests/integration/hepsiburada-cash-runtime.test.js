@@ -329,7 +329,7 @@ test("OFF CostEngine and preview preserve legacy scalars, no external GET", asyn
   assert.equal(preview.economicComparison, undefined);
   assert.equal(posted, 0);
 });
-test("042 startup and OFF runtime need no cash column or draft migration", async () => {
+test("OFF runtime remains compatible without cash column after schema registration", async () => {
   cashConfig.hepsiburadaCashEconomyMode = "OFF";
   await raw.query("ALTER TABLE products DROP COLUMN hb_cash_economics");
   try {
@@ -337,10 +337,10 @@ test("042 startup and OFF runtime need no cash column or draft migration", async
     const versions = (
       await raw.query("SELECT version FROM schema_migrations ORDER BY version")
     ).rows;
-    assert.equal(versions.at(-1).version, "042_safe_cost_operations");
+    assert.equal(versions.at(-1).version, "044_hb_cash_economy");
     assert.equal(
       versions.some((r) => r.version.startsWith("044")),
-      false,
+      true,
     );
     await engine.recalculate("FLOOR", db, "HEPSIBURADA");
     const p = await cash.prepare(await hb());
@@ -823,14 +823,14 @@ test("cache OFF rollback requires explicit refresh before legacy pricing resumes
   assert.equal(p.hb_cash_economics, null);
   assert.equal(posted, 0);
 });
-test("cash migration draft is not discovered by startup migration runner", async () => {
+test("active cash migration is registered once; missing schema still fails closed", async () => {
   assert.equal(
     (
       await raw.query(
         "SELECT version FROM schema_migrations WHERE version LIKE '044%' ",
       )
     ).rows.length,
-    0,
+    1,
   );
   await raw.query("ALTER TABLE products DROP COLUMN hb_cash_economics");
   try {
@@ -1109,5 +1109,49 @@ test("cache prefetch policy change cannot write an old ENFORCE snapshot", async 
     code: "HB_CASH_POLICY_CHANGED",
   });
   assert.deepEqual(await hb(), before);
+  assert.equal(posted, 0);
+});
+
+for (const [label, field, age, code] of [
+  ["five-minute SKU base", "base", 300001, "HB_CASH_CAMPAIGN_BASE_UNVERIFIED"],
+  ["24-hour expense", "expense", 86400001, "HB_CASH_EXPENSE_UNVERIFIED"],
+])
+  test(`expired ${label} blocks ENFORCE dispatch, never falls back to legacy`, async () => {
+    const action = await approved();
+    const contract = cashConfig.hepsiburadaCashContract;
+    const proof =
+      field === "base"
+        ? contract.pricingBaseEvidence[0]
+        : contract.expenseEvidence;
+    proof.checkedAt = new Date(Date.now() - age).toISOString();
+    await assert.rejects(executor.apply(action.id, "operator"), { code });
+    assert.equal(posted, 0);
+    assert.notEqual((await actions.get(action.id)).status, "SUCCESS");
+  });
+test("SHADOW action snapshot cannot become ENFORCE authority by changing config", async () => {
+  cashConfig.hepsiburadaCashEconomyMode = "SHADOW";
+  const action = await newAction();
+  assert.equal(action.safety_checks.hbCash.mode, "SHADOW");
+  assert.equal(action.safety_checks.hbCash.pricingAuthorized, false);
+  cashConfig.hepsiburadaCashEconomyMode = "ENFORCE";
+  await assert.rejects(approval.approve(action.id, "operator"), {
+    code: "HB_CASH_PREVIEW_REQUIRED",
+  });
+  assert.equal(posted, 0);
+});
+
+test("SHADOW UNKNOWN cache preserves legacy scalars and grants no economic authority", async () => {
+  cashConfig.hepsiburadaCashEconomyMode = "SHADOW";
+  delete cashConfig.hepsiburadaCashContract.pricingBaseEvidence;
+  await engine.recalculate("FLOOR", db, "HEPSIBURADA");
+  const product = await hb();
+  assert.equal(Number(product.min_price), 569.14);
+  assert.equal(Number(product.calculated_net_profit), -8.22);
+  assert.equal(product.hb_cash_economics.applied, false);
+  assert.equal(product.hb_cash_economics.pricingAuthorized, false);
+  assert.deepEqual(product.hb_cash_economics.blockers, [
+    "HB_CASH_CAMPAIGN_BASE_UNVERIFIED",
+  ]);
+  assert.equal(product.hb_cash_economics.contribution, undefined);
   assert.equal(posted, 0);
 });

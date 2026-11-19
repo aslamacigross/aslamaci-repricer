@@ -95,12 +95,14 @@ provider-result verification continues even after mode/scope is disabled.
 
 ## Schema and rollout limits
 
-`src/db/migrations/044_hb_cash_economy.DRAFT.sql` proposes ONE nullable JSONB
-column on products. It is a draft, not a .up.sql file; startup does not execute it.
-It was applied ONLY in disposable tests. Active migration max stays042.
-Parked recovery043 remains untouched. Final number, migration/up/down review,
-shared-ledger check and application need separate user approval. No downgrade is
-proposed; receipts and historical evidence must be preserved.
+FAZ 2D.31A preserves `044_hb_cash_economy.DRAFT.sql` and adds a reviewed
+`044_hb_cash_economy.up.sql` candidate: one nullable JSONB column with no
+backfill/default/index and transaction-local 5s lock / 30s statement bounds.
+This branch's active maximum is044; the live ledger remains042/44 until a
+separately approved release AND migration. Startup automatically runs active
+up files: deploying this candidate is not a schema-neutral OFF deployment.
+Parked recovery043 is untouched. No DOWN migration or automatic downgrade is
+provided. See [schema/readiness runbook](hb-schema-shadow-readiness.md).
 
 ENFORCE additionally requires HEPSIBURADA_CASH_WORKER_PROTOCOL=HB_CASH_RUNTIME_V1.
 This declaration is NOT distributed fencing or proof old workers are absent.

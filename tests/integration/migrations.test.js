@@ -65,6 +65,7 @@ test("migrationlar bos veritabaninda calisir ve tekrar calistirilabilir", async 
       "040_canonical_cost_supplier_offers",
       "041_canonical_cost_alias_relations_audit",
       "042_safe_cost_operations",
+      "044_hb_cash_economy",
     ],
   );
   const safety = await db.query(
@@ -454,6 +455,8 @@ test("migrationlar bos veritabaninda calisir ve tekrar calistirilabilir", async 
       "025_product_opportunity_engine",
       "026_ai_content_and_listing_health",
       "027_packaging_profiles",
+      // Forward-only nullable cash evidence survives historical DOWN tests.
+      "044_hb_cash_economy",
     ],
   );
   await migrate("down", db, { compatibility: "pg-mem" });
