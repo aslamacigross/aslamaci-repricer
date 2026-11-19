@@ -163,3 +163,64 @@ test(
     await migrate("up", db);
   },
 );
+
+test(
+  "owner connection loss rolls back in-flight DDL and permits a successor",
+  { skip: !enabled, timeout: 9000 },
+  async (t) => {
+    const db = await createDisposablePostgres();
+    t.after(() => db.end());
+    let signalOwner;
+    let resumeOwner;
+    const reached = new Promise((resolve) => {
+      signalOwner = resolve;
+    });
+    const resume = new Promise((resolve) => {
+      resumeOwner = resolve;
+    });
+    const controlled = {
+      async connect() {
+        const client = await db.connect();
+        return {
+          on: client.on.bind(client),
+          removeListener: client.removeListener.bind(client),
+          release: client.release.bind(client),
+          async query(sql, params) {
+            if (sql.startsWith("INSERT INTO schema_migrations")) {
+              signalOwner();
+              await resume;
+            }
+            return client.query(sql, params);
+          },
+        };
+      },
+    };
+    const failed = assert.rejects(migrate("up", controlled));
+    try {
+      await Promise.race([
+        reached,
+        delay(3000, null, { ref: false }).then(() => {
+          throw new Error("Migration owner did not reach the ledger write");
+        }),
+      ]);
+      const [owner] = await lockRows(db);
+      assert.ok(owner?.granted);
+      const terminated = await db.query(
+        "SELECT pg_terminate_backend($1,2000) AS done",
+        [owner.pid],
+      );
+      assert.equal(terminated.rows[0].done, true);
+    } finally {
+      resumeOwner();
+    }
+    await failed;
+    assert.deepEqual(await ledger(db), []);
+    assert.deepEqual(await lockRows(db), []);
+    assert.equal(
+      (await db.query("SELECT to_regclass('products') AS name")).rows[0].name,
+      null,
+    );
+    await migrate("up", db);
+    assert.equal((await ledger(db)).length, 42);
+  },
+);

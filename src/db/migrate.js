@@ -13,6 +13,13 @@ async function migrate(direction = "up", database = pool, options = {}) {
   const useLock = options.compatibility !== "pg-mem";
   let locked = false;
   let reusable = false;
+  let connectionError;
+  // pg emits idle errors on a checked-out client between queries. Keep those
+  // errors in the migration lifecycle instead of crashing the process.
+  const onClientError = (error) => {
+    connectionError = error;
+  };
+  client.on?.("error", onClientError);
   try {
     if (useLock) {
       // Bound the server-side wait without changing the pooled session's default.
@@ -23,6 +30,7 @@ async function migrate(direction = "up", database = pool, options = {}) {
       locked = true;
     }
     await migrateLocked(direction, client, options);
+    if (connectionError) throw connectionError;
     reusable = true;
   } finally {
     try {
@@ -41,7 +49,8 @@ async function migrate(direction = "up", database = pool, options = {}) {
     } finally {
       // Destroy sessions after errors, including uncertain acquisition or unlock.
       // An idle cached connection must never retain a migration lock.
-      client.release(!reusable);
+      client.removeListener?.("error", onClientError);
+      client.release(!reusable || Boolean(connectionError));
     }
   }
 }
@@ -122,7 +131,11 @@ DELETE FROM shipping_costs WHERE marketplace='TRENDYOL';`,
       await client.query("COMMIT");
       if (direction === "down") break;
     } catch (error) {
-      await client.query("ROLLBACK");
+      try {
+        await client.query("ROLLBACK");
+      } catch {
+        // A lost session rolls back server-side and is discarded by migrate().
+      }
       error.message = `Migration ${file} failed: ${error.message}`;
       throw error;
     }
