@@ -1,5 +1,6 @@
 import React from "react";
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -157,6 +158,108 @@ describe("shared cost management", () => {
       expect(screen.queryByText("Geciken File ürünü")).not.toBeInTheDocument(),
     );
     expect(screen.getByText("Bizim ürünü")).toBeVisible();
+  });
+
+  test("çoklu legacy bağlantılı File kartları köpük ve tuz aramasına taşınmaz", async () => {
+    const unrelated = ["Amber Oda Kokusu", "Beyaz Sıvı Sabun", "Çam Ultra"];
+    const linkedRows = unrelated.flatMap((name, index) =>
+      [1, 2].map((link) => ({
+        ...offer,
+        id: 100 + index,
+        product_name: `Actisoft ${name}`,
+        canonical_cost_item_id: 10 * index + link,
+        linked_cost_item_name: `Maliyet ${index}-${link}`,
+      })),
+    );
+    get.mockImplementation(async (path) => {
+      const search = new URL(path, "https://erp.example").searchParams.get(
+        "search",
+      );
+      const items = search
+        ? [
+            {
+              ...offer,
+              id: 201,
+              product_name:
+                search === "tuz" ? "Kaya Tuzu" : "Köpük Çamaşır Suyu",
+              canonical_cost_item_id: null,
+              linked_cost_item_name: null,
+            },
+          ]
+        : linkedRows;
+      return { data: { items, total: search ? 1 : 3, page: 1, limit: 20 } };
+    });
+    const onSelect = vi.fn();
+    const { container } = render(
+      <CostSelector onSelect={onSelect} onCreateFromOffer={vi.fn()} />,
+    );
+    await waitFor(() =>
+      expect(container.querySelectorAll("article")).toHaveLength(3),
+    );
+    const choices = within(
+      screen.getAllByRole("group", { name: "Bağlı maliyet kalemleri" })[0],
+    );
+    expect(choices.getAllByRole("button")).toHaveLength(2);
+    fireEvent.click(choices.getByRole("button", { name: /Maliyet 0-2/ }));
+    expect(onSelect).toHaveBeenCalledWith(
+      expect.objectContaining({ canonical_cost_item_id: 2 }),
+    );
+    const search = screen.getByPlaceholderText(
+      "Ürün, barkod veya supplier kodu ara",
+    );
+    for (const [term, name] of [
+      ["köpük çamaşır suyu", "Köpük Çamaşır Suyu"],
+      ["tuz", "Kaya Tuzu"],
+    ]) {
+      fireEvent.change(search, { target: { value: term } });
+      expect(await screen.findByText(name, { exact: true })).toBeVisible();
+      expect(screen.getByText("1 kayıt")).toBeVisible();
+      expect(container.querySelectorAll("article")).toHaveLength(1);
+    }
+  });
+
+  test("sayfa değişimi ve hızlı arama bekleyen eski sonucu geçersiz kılar", async () => {
+    const oldPage = deferred();
+    get.mockImplementation((path) => {
+      const params = new URL(path, "https://erp.example").searchParams;
+      if (params.get("page") === "2") return oldPage.promise;
+      const search = params.get("search");
+      return Promise.resolve({
+        data: {
+          items: [{ ...offer, product_name: search || "İlk sayfa" }],
+          total: search ? 1 : 21,
+          page: 1,
+          limit: 20,
+        },
+      });
+    });
+    render(<CostSelector onSelect={vi.fn()} />);
+    expect(await screen.findByText("İlk sayfa", { exact: true })).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Sonraki" }));
+    await waitFor(() =>
+      expect(get).toHaveBeenCalledWith(expect.stringContaining("page=2")),
+    );
+    const input = screen.getByPlaceholderText(
+      "Ürün, barkod veya supplier kodu ara",
+    );
+    fireEvent.change(input, { target: { value: "tu" } });
+    fireEvent.change(input, { target: { value: "tuz" } });
+    await act(async () =>
+      oldPage.resolve({
+        data: {
+          items: [{ ...offer, product_name: "Eski ikinci sayfa" }],
+          total: 21,
+          page: 2,
+          limit: 20,
+        },
+      }),
+    );
+    expect(screen.queryByText("Eski ikinci sayfa")).not.toBeInTheDocument();
+    expect(await screen.findByText("tuz", { exact: true })).toBeVisible();
+    expect(get).toHaveBeenLastCalledWith(
+      expect.stringMatching(/page=1.*view=selector.*search=tuz/),
+    );
+    expect(screen.getByText("1 / 1")).toBeVisible();
   });
 
   test("Diğer manual form zorunlu metadata ile preview payload üretir", async () => {
