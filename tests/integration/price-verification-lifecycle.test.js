@@ -119,6 +119,7 @@ test.beforeEach(async () => {
   const trendyol = {
     getProductByBarcode: async () => {
       await ty.beforeRead?.();
+      await ty.onRead?.();
       return ty.missing
         ? null
         : { barcode: "VERIFY", salePrice: ty.price, listPrice: ty.price };
@@ -174,6 +175,7 @@ test.beforeEach(async () => {
       livePriceUpdatesEnabled: () => true,
       readListingForPrice: async () => {
         await hb.beforeRead?.();
+        await hb.onRead?.();
         return hb.missing
           ? null
           : {
@@ -1542,3 +1544,178 @@ test("R4D: concurrent generation queues only the inserted action and stale apply
   assert.ok(stored.api_response.dispatchReceipt);
   assert.equal(posts.TRENDYOL, 1);
 });
+async function driftFixture(marketplace) {
+  await db.query(
+    `UPDATE products SET my_price=100,list_price=100,min_price=105,
+    calculated_product_cost=20,calculated_shipping_cost=10,
+    calculated_net_profit=36,commission_rate=10,packaging_cost=1,
+    service_fee=1,target_profit=10,buybox_price=100,rank=1,
+    second_price=NULL,third_price=NULL
+    WHERE marketplace=$1 AND barcode='VERIFY'`,
+    [marketplace],
+  );
+  const { created, items } = await generate(marketplace);
+  assert.equal(created, 1);
+  assert.equal(Number(items[0].old_price), 100);
+  assert.equal(Number(items[0].proposed_price), 105);
+  await approval.approve(items[0].id, "fixture-human");
+  return items[0];
+}
+
+for (const marketplace of ["TRENDYOL", "HEPSIBURADA"]) {
+  test(`${marketplace}: cache drift releases unsent approval and freshly protects the floor`, async () => {
+    const first = await driftFixture(marketplace);
+    // Model the normal marketplace sync committing an external edit before apply.
+    await db.query(
+      "UPDATE products SET my_price=90,buybox_price=90 WHERE marketplace=$1",
+      [marketplace],
+    );
+    provider[marketplace].price = 90;
+    await assert.rejects(
+      executors[marketplace].apply(first.id, "fixture-worker"),
+      { code: "PRICE_MISMATCH" },
+    );
+    assert.equal((await actions.get(first.id)).status, "STALE");
+    assert.equal((await actions.get(first.id)).batch_id, null);
+    assert.equal(
+      await actions.findOpen("VERIFY", db, null, marketplace),
+      undefined,
+    );
+    assert.equal(posts[marketplace], 0);
+    const next = await generate(marketplace);
+    assert.equal(next.created, 1);
+    assert.equal(next.items[0].status, "PENDING");
+    assert.equal(next.items[0].approved_by, null);
+    assert.equal(Number(next.items[0].old_price), 90);
+    assert.equal(Number(next.items[0].proposed_price), 105);
+  });
+
+  for (const observed of [105, 110]) {
+    test(`${marketplace}: final provider price ${observed} supersedes the old target without sending`, async () => {
+      const first = await driftFixture(marketplace);
+      provider[marketplace].price = observed;
+      await assert.rejects(
+        executors[marketplace].apply(first.id, "fixture-worker"),
+        {
+          code: "MARKET_PRICE_MISMATCH",
+        },
+      );
+      const stale = await actions.get(first.id);
+      assert.equal(stale.status, "STALE");
+      assert.equal(Number(stale.market_price_before), observed);
+      assert.equal(stale.verified_at, null);
+      assert.equal(stale.sent_at, null);
+      assert.equal(posts[marketplace], 0);
+      await db.query(
+        "UPDATE products SET my_price=$2,buybox_price=$2 WHERE marketplace=$1",
+        [marketplace, observed],
+      );
+      assert.equal((await generate(marketplace)).created, 0);
+    });
+  }
+
+  test(`${marketplace}: concurrent apply cannot dispatch stale or change ERP MANUAL policy`, async () => {
+    const first = await driftFixture(marketplace);
+    await db.query("UPDATE products SET my_price=90 WHERE marketplace=$1", [
+      marketplace,
+    ]);
+    await db.query(
+      "UPDATE product_settings SET mode='MANUAL',auto_update=false WHERE marketplace=$1",
+      [marketplace],
+    );
+    const attempts = await Promise.allSettled([
+      executors[marketplace].apply(first.id, "worker-a"),
+      executors[marketplace].apply(first.id, "worker-b"),
+    ]);
+    assert.deepEqual(attempts.map((r) => r.reason.code).sort(), [
+      "DUPLICATE_APPLY",
+      "PRICE_MISMATCH",
+    ]);
+    assert.equal((await actions.get(first.id)).status, "STALE");
+    assert.equal(posts[marketplace], 0);
+    assert.equal(
+      (await products.get("VERIFY", marketplace)).settings.mode,
+      "MANUAL",
+    );
+    assert.equal((await generate(marketplace)).created, 0);
+  });
+}
+
+for (const marketplace of ["TRENDYOL", "HEPSIBURADA"]) {
+  test(`${marketplace}: losing Buybox after an external edit generates a different, freshly approved target`, async () => {
+    const first = await driftFixture(marketplace);
+    provider[marketplace].price = 110;
+    await assert.rejects(
+      executors[marketplace].apply(first.id, "fixture-worker"),
+      {
+        code: "MARKET_PRICE_MISMATCH",
+      },
+    );
+    await db.query(
+      `UPDATE products SET my_price=110,buybox_price=109,second_price=110,rank=2
+      WHERE marketplace=$1`,
+      [marketplace],
+    );
+    const next = await generate(marketplace);
+    assert.equal(next.created, 1);
+    assert.equal(next.items[0].approved_by, null);
+    assert.equal(Number(next.items[0].old_price), 110);
+    assert.equal(Number(next.items[0].proposed_price), 108.9);
+    assert.equal(posts[marketplace], 0);
+    await approval.approve(next.items[0].id, "new-approval");
+    await executors[marketplace].apply(next.items[0].id, "fixture-worker");
+    assert.equal(
+      (await actions.get(next.items[0].id)).status,
+      "AWAITING_RESULT",
+    );
+    assert.equal((await actions.get(first.id)).status, "STALE");
+    assert.equal(posts[marketplace], 1);
+  });
+
+  test(`${marketplace}: fresh costs supersede the old economic target after cache drift`, async () => {
+    const first = await driftFixture(marketplace);
+    await db.query(
+      `UPDATE products SET my_price=90,buybox_price=90,min_price=108,
+      calculated_product_cost=65 WHERE marketplace=$1`,
+      [marketplace],
+    );
+    provider[marketplace].price = 90;
+    await assert.rejects(
+      executors[marketplace].apply(first.id, "fixture-worker"),
+      {
+        code: "PRICE_MISMATCH",
+      },
+    );
+    const next = await generate(marketplace);
+    assert.equal(next.created, 1);
+    assert.equal(Number(next.items[0].proposed_price), 108);
+    assert.equal(posts[marketplace], 0);
+  });
+}
+
+for (const marketplace of ["TRENDYOL", "HEPSIBURADA"]) {
+  for (const [label, sql] of [
+    [
+      "cost",
+      "UPDATE products SET calculated_product_cost=500,min_price=900 WHERE marketplace=$1",
+    ],
+    [
+      "policy",
+      "UPDATE product_settings SET mode='MANUAL',auto_update=false WHERE marketplace=$1",
+    ],
+  ]) {
+    test(`${marketplace}: ${label} change during the final GET blocks dispatch`, async () => {
+      const first = await driftFixture(marketplace);
+      provider[marketplace].price = 100;
+      provider[marketplace].onRead = () => db.query(sql, [marketplace]);
+      await assert.rejects(
+        executors[marketplace].apply(first.id, "fixture-worker"),
+        {
+          code: "PRICE_EVIDENCE_CHANGED",
+        },
+      );
+      assert.equal((await actions.get(first.id)).status, "STALE");
+      assert.equal(posts[marketplace], 0);
+    });
+  }
+}

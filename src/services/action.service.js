@@ -1,3 +1,8 @@
+const {
+  staleUnsentOwnPrice,
+  dispatchSnapshot,
+  assertOrdinaryDispatchSnapshot,
+} = require("./stale-own-price");
 const { AppError } = require("../utils/errors");
 const { proposePrice, safetyCheck } = require("../domain/repricer");
 const { calculateNetProfit, calculateNetMargin } = require("../domain/pricing");
@@ -431,15 +436,19 @@ class ActionService {
       const product = await this.products.get(
         locked.barcode,
         locked.marketplace,
+        client,
       );
       if (!product)
         throw new AppError("Ürün bulunamadı", 404, "PRODUCT_NOT_FOUND");
       if (Number(product.my_price) !== Number(locked.old_price))
-        throw new AppError(
-          "Ürün fiyatı aksiyon üretildikten sonra değişmiş",
-          409,
-          "PRICE_MISMATCH",
-        );
+        return staleUnsentOwnPrice({
+          action: locked,
+          observed: product.my_price,
+          actions: this.actions,
+          audit: this.audit,
+          actor,
+          client,
+        });
       const open = await this.actions.findOpen(
         locked.barcode,
         client,
@@ -516,8 +525,13 @@ class ActionService {
         return { dryRun: true, updated };
       }
       await this.actions.updateStatus(id, "SENDING", { actor }, client);
-      return { dryRun: false, locked };
+      return {
+        dryRun: false,
+        locked,
+        expectedDispatch: dispatchSnapshot(product, global),
+      };
     });
+    if (preparation.staleError) throw preparation.staleError;
     if (preparation.dryRun) {
       await this.audit.record({
         actor,
@@ -572,6 +586,12 @@ class ActionService {
           409,
           "MARKET_PRODUCT_UNAVAILABLE",
         );
+      await assertOrdinaryDispatchSnapshot({
+        action: locked,
+        expected: preparation.expectedDispatch,
+        products: this.products,
+        repricer: this.repricer,
+      });
       response = await dispatch((permit) => {
         dispatchStarted = true;
         return this.trendyol.updatePrices(
@@ -621,10 +641,13 @@ class ActionService {
           "TY_SUBMISSION_OUTCOME_UNKNOWN",
         );
       }
-      const stale = ["PRICE_MISMATCH", "MARKET_PRICE_MISMATCH"].includes(
-        error.code,
-      );
+      const stale = [
+        "PRICE_MISMATCH",
+        "MARKET_PRICE_MISMATCH",
+        "PRICE_EVIDENCE_CHANGED",
+      ].includes(error.code);
       await this.actions.updateStatus(id, stale ? "STALE" : "FAILED", {
+        expectedStatus: "SENDING",
         actor,
         error: error.message,
       });

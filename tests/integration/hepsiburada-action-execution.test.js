@@ -300,7 +300,7 @@ test("recipe commit sonrası eski HB aksiyonu güncel yüksek maliyet/minimum il
   assert.equal(submissions(), 0);
 });
 
-test("known boundary: HB recipe commit after apply safety check does not revalidate an in-flight send", async () => {
+test("HB recipe commit during provider GET invalidates the prepared send", async () => {
   const state = serviceFixture({
     hepsiburada: {
       readListingForPrice: async () => {
@@ -314,9 +314,10 @@ test("known boundary: HB recipe commit after apply safety check does not revalid
       },
     },
   });
-  await state.service.apply(81, "system");
-  // Existing executor behavior is recorded explicitly; no pricing rule changes.
-  assert.equal(state.submissions(), 1);
+  await assert.rejects(state.service.apply(81, "system"), {
+    code: "PRICE_EVIDENCE_CHANGED",
+  });
+  assert.equal(state.submissions(), 0);
   assert(Number(state.action.proposed_price) < state.product.min_price);
 });
 

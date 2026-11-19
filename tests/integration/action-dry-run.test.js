@@ -454,7 +454,7 @@ test("recipe commit sonrası eski TY aksiyonu güncel yüksek maliyet/minimum il
   assert.equal(sent, 0);
 });
 
-test("known boundary: TY recipe commit after apply safety check does not revalidate an in-flight send", async () => {
+test("TY recipe commit during provider GET invalidates the prepared send", async () => {
   const { action, product } = fixture();
   let submissions = 0;
   const service = new ActionService({
@@ -504,9 +504,9 @@ test("known boundary: TY recipe commit after apply safety check does not revalid
     },
     audit: { record: async () => {} },
   });
-  await service.apply(action.id, "system");
-  // Characterization, not a safety guarantee: closing this pre-existing race
-  // requires approved coordination with the protected action executor.
-  assert.equal(submissions, 1);
+  await assert.rejects(service.apply(action.id, "system"), {
+    code: "PRICE_EVIDENCE_CHANGED",
+  });
+  assert.equal(submissions, 0);
   assert(Number(action.proposed_price) < product.min_price);
 });

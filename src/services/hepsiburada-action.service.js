@@ -1,3 +1,8 @@
+const {
+  staleUnsentOwnPrice,
+  dispatchSnapshot,
+  assertOrdinaryDispatchSnapshot,
+} = require("./stale-own-price");
 const { HepsiburadaPilotPolicy } = require("../domain/hepsiburada-pilot");
 const { AppError } = require("../utils/errors");
 const {
@@ -485,6 +490,15 @@ class HepsiburadaActionService {
       );
       if (!product)
         throw new AppError("Ürün bulunamadı", 404, "PRODUCT_NOT_FOUND");
+      if (Number(product.my_price) !== Number(locked.old_price))
+        return staleUnsentOwnPrice({
+          action: locked,
+          observed: product.my_price,
+          actions: this.actions,
+          audit: this.audit,
+          actor,
+          client,
+        });
       if (this.repricer?.hbCashEconomy) {
         product = await this.repricer.hbCashEconomy.prepare(product, {
           queryable: client,
@@ -509,12 +523,6 @@ class HepsiburadaActionService {
           "Eski floor aksiyonu için yeni doğrulanmış preview gerekli",
           409,
           "HB_FLOOR_ACTION_UNVERIFIED",
-        );
-      if (Number(product.my_price) !== Number(locked.old_price))
-        throw new AppError(
-          "Ürün fiyatı aksiyon üretildikten sonra değişmiş",
-          409,
-          "PRICE_MISMATCH",
         );
       const open = await this.actions.findOpen(
         locked.barcode,
@@ -660,8 +668,14 @@ class HepsiburadaActionService {
         },
         client,
       );
-      return { dryRun: false, locked, product };
+      return {
+        dryRun: false,
+        locked,
+        expectedDispatch: dispatchSnapshot(product, global),
+        product,
+      };
     });
+    if (preparation.staleError) throw preparation.staleError;
     if (preparation.dryRun) {
       await this.audit.record({
         actor,
@@ -777,6 +791,17 @@ class HepsiburadaActionService {
           latestQuote,
         );
       }
+      if (
+        !locked.safety_checks?.hbFloorRecovery &&
+        !locked.safety_checks?.hbPilot &&
+        !locked.safety_checks?.hbCash
+      )
+        await assertOrdinaryDispatchSnapshot({
+          action: locked,
+          expected: preparation.expectedDispatch,
+          products: this.products,
+          repricer: this.repricer,
+        });
       submission = await dispatch(
         (permit) => {
           dispatchStarted = true;
@@ -860,14 +885,16 @@ class HepsiburadaActionService {
         unknown.retryAfterMs = error.retryAfterMs;
         throw unknown;
       }
-      const stale = ["PRICE_MISMATCH", "MARKET_PRICE_MISMATCH"].includes(
-        error.code,
-      );
+      const stale = [
+        "PRICE_MISMATCH",
+        "MARKET_PRICE_MISMATCH",
+        "PRICE_EVIDENCE_CHANGED",
+      ].includes(error.code);
       await this.withTransaction(async (client) => {
         await this.actions.updateStatus(
           id,
           stale ? "STALE" : "FAILED",
-          { actor, error: error.message },
+          { actor, error: error.message, expectedStatus: "SENDING" },
           client,
         );
         await this.audit.record(

@@ -92,3 +92,23 @@ Bekleyen aksiyonun fiyatı panelde değiştirilebilir. Düzenleme minimum fiyat�
 Bu üç anahtar migration tarafından kendiliğinden canlı moda çevrilmez.
 
 Dry-run kapatma veya global repricer açma API seviyesinde `CANLI_FIYAT_MODUNU_AC` onayı gerektirir; panel bunu ayrı bir risk penceresiyle toplar.
+
+## Satıcı panelinden manuel fiyat değişikliği
+
+Operatörlerin Trendyol ve Hepsiburada satıcı panellerinden yaptığı fiyat
+değişiklikleri olağan ve yetkili ticari işlemlerdir. Fiyat farkı mevcut gözlemin
+eskidiğini gösterir. SKU politikası, kullanıcı izinleri ve ürünün ERP MANUAL
+veya AUTOMATIC modu bu gözlemle değişmez.
+
+Gönderilmemiş eski aksiyon güncel fiyatla uyuşmadığında STALE olur. Bir sonraki
+doğal değerlendirme güncel marketplace senkronizasyonundan sonra yeni fiyatı,
+Buybox durumunu, kâr tabanını ve yetkileri kullanır. Güncel fiyat hedefe ulaşmışsa
+eski aksiyon için POST veya başarı kaydı üretilmez. AUTOMATIC ürünlerde taban
+koruması, Buybox sahibi olduğumuzda da normal maliyet, politika ve tazelik
+kapılarından geçer. MANUAL ürünlerde floor-only otomasyon ayrıca onaylanır.
+
+Yeni hedef için yeni ekonomik değerlendirme ve gereken onay alınır. Önceki
+insan onayı devredilmez. Başlamış veya belirsiz gönderim ve receipt kayıtları
+normal reconciliation yolunda kalır. Fiyat değişikliği tek başına bu kayıtların
+durumunu değiştirmez. Son GET sonrası provider yarışı compare-and-set olmadan
+varlığını sürdürür.
