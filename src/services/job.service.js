@@ -1,4 +1,5 @@
 const logger = require("../config/logger");
+const { PRICE_JOBS, dispatchPaused } = require("./price-dispatch-gate.service");
 
 function safeItemError(action, error) {
   const message = String(error?.message || "Fiyat aksiyonu uygulanamadı")
@@ -58,8 +59,9 @@ function isJobDue(job, now = new Date()) {
 }
 
 class JobService {
-  constructor({ db, repository, handlers = {} }) {
+  constructor({ db, repository, handlers = {}, dispatchGate }) {
     this.db = db;
+    this.dispatchGate = dispatchGate;
     this.repository = repository;
     this.handlers = handlers;
     this.registrations = new Map();
@@ -80,6 +82,12 @@ class JobService {
   }
 
   async run(name, metadata = {}) {
+    if (
+      metadata.source !== "scheduler" &&
+      PRICE_JOBS.has(name) &&
+      (await this.dispatchGate?.isPaused())
+    )
+      throw dispatchPaused();
     const handler = this.handlers[name];
     if (!handler) throw new Error(`Bilinmeyen job: ${name}`);
     const client = await this.db.connect();
@@ -111,6 +119,11 @@ class JobService {
       run = await this.repository.start(name, client);
       try {
         const result = await handler(metadata);
+        if (
+          metadata.source !== "scheduler" &&
+          result?.metadata?.priceDispatchPaused
+        )
+          throw dispatchPaused();
         return await this.repository.finish(
           run.id,
           { status: "SUCCESS", ...result },

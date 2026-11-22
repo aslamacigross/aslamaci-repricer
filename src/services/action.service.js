@@ -9,6 +9,7 @@ const {
 class ActionService {
   constructor({
     db,
+    dispatchGate,
     withTransaction,
     actions,
     products,
@@ -19,6 +20,7 @@ class ActionService {
   }) {
     Object.assign(this, {
       db,
+      dispatchGate,
       withTransaction,
       actions,
       products,
@@ -396,6 +398,13 @@ class ActionService {
   }
 
   async apply(id, actor) {
+    const apply = (dispatch) => this.#apply(id, actor, dispatch);
+    return this.dispatchGate
+      ? this.dispatchGate.run(id, "TRENDYOL", apply)
+      : apply((send) => send());
+  }
+
+  async #apply(id, actor, dispatch) {
     const preparation = await this.withTransaction(async (client) => {
       const locked = (
         await client.query(
@@ -563,17 +572,19 @@ class ActionService {
           409,
           "MARKET_PRODUCT_UNAVAILABLE",
         );
-      dispatchStarted = true;
-      response = await this.trendyol.updatePrices(
-        [
-          {
-            barcode: locked.barcode,
-            salePrice: Number(locked.proposed_price),
-            listPrice: Number(locked.proposed_price),
-          },
-        ],
-        { dryRun: false },
-      );
+      response = await dispatch((permit) => {
+        dispatchStarted = true;
+        return this.trendyol.updatePrices(
+          [
+            {
+              barcode: locked.barcode,
+              salePrice: Number(locked.proposed_price),
+              listPrice: Number(locked.proposed_price),
+            },
+          ],
+          { dryRun: false, ...(permit && { dispatchPermit: permit }) },
+        );
+      });
       batchId = response.batchRequestId || response.batchId || null;
       if (!batchId)
         throw new AppError(
@@ -582,6 +593,10 @@ class ActionService {
           "MARKET_BATCH_ID_MISSING",
         );
     } catch (error) {
+      if (!dispatchStarted && error.code === "PRICE_DISPATCH_PAUSED") {
+        await this.actions.releaseUnsentClaim(locked);
+        throw error;
+      }
       if (dispatchStarted) {
         // Once POST starts, transport failure/missing receipt cannot prove
         // rejection. Keep the already committed SENDING barrier for reconciliation.

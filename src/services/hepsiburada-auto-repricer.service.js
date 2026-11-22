@@ -5,6 +5,7 @@ const DEFAULT_RATE_LIMIT_COOLDOWN_MS = 10 * 60 * 1000;
 
 class HepsiburadaAutoRepricerService {
   constructor({
+    dispatchGate,
     repricer,
     actions,
     products,
@@ -18,6 +19,7 @@ class HepsiburadaAutoRepricerService {
     rateLimitCooldownMs = DEFAULT_RATE_LIMIT_COOLDOWN_MS,
   }) {
     Object.assign(this, {
+      dispatchGate,
       repricer,
       actions,
       products,
@@ -75,6 +77,8 @@ class HepsiburadaAutoRepricerService {
   async runOnce() {
     const global = await this.repricer.globalSettings();
     const verification = await this.hepsiburadaLearning.verifyPendingActions();
+    if (await this.dispatchGate?.isPaused())
+      return { metadata: { priceDispatchPaused: true, verification } };
     const mutationGatesOpen = this.hepsiburada.livePriceUpdatesEnabled();
     const openAutomationActions =
       global.dryRun || !global.repricerEnabled || !mutationGatesOpen
@@ -105,6 +109,7 @@ class HepsiburadaAutoRepricerService {
     let attempted = 0;
     let pacingWaitMs = 0;
     let rateLimited = false;
+    let priceDispatchPaused = false;
     let retryAfterMs = null;
     const itemErrors = [];
     const actionById = new Map();
@@ -127,6 +132,10 @@ class HepsiburadaAutoRepricerService {
         await this.hepsiburadaActionService.apply(action.id, "system");
         successful++;
       } catch (error) {
+        if (error.code === "PRICE_DISPATCH_PAUSED") {
+          priceDispatchPaused = true;
+          break;
+        }
         if (["PRICE_MISMATCH", "MARKET_PRICE_MISMATCH"].includes(error.code)) {
           stale++;
           continue;
@@ -172,6 +181,7 @@ class HepsiburadaAutoRepricerService {
         submissionIntervalMs: this.submissionIntervalMs,
         overlapSkipped: false,
         rateLimited,
+        priceDispatchPaused,
         retryAfterMs,
         stale,
         verification,

@@ -4,6 +4,7 @@ const { migrate } = require("./db/migrate");
 const { createContainer } = require("./container");
 const { createApp } = require("./app");
 const logger = require("./config/logger");
+const { createShutdown } = require("./services/shutdown");
 
 async function start() {
   validateEnv();
@@ -27,15 +28,12 @@ async function start() {
   } else {
     logger.warn("scheduler_disabled", { reason: "SCHEDULER_DISABLED" });
   }
-  const shutdown = (signal) => {
-    logger.info("server_stopping", { signal });
-    container.jobService.stopScheduler();
-    server.close(async () => {
-      await pool.end();
-      process.exit(0);
-    });
-    setTimeout(() => process.exit(1), 10000).unref();
-  };
+  const shutdown = createShutdown({
+    server,
+    pool,
+    jobService: container.jobService,
+    dispatchGate: container.dispatchGate,
+  });
   process.on("SIGTERM", () => shutdown("SIGTERM"));
   process.on("SIGINT", () => shutdown("SIGINT"));
   return { app, server, container };

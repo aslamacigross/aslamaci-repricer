@@ -68,6 +68,7 @@ function uploadState(payload) {
 
 class HepsiburadaActionService {
   constructor({
+    dispatchGate,
     withTransaction,
     actions,
     products,
@@ -77,6 +78,7 @@ class HepsiburadaActionService {
     hbFloorRecovery,
   }) {
     Object.assign(this, {
+      dispatchGate,
       withTransaction,
       actions,
       products,
@@ -432,6 +434,13 @@ class HepsiburadaActionService {
   }
 
   async apply(id, actor) {
+    const apply = (dispatch) => this.#apply(id, actor, dispatch);
+    return this.dispatchGate
+      ? this.dispatchGate.run(id, "HEPSIBURADA", apply)
+      : apply((send) => send());
+  }
+
+  async #apply(id, actor, dispatch) {
     const preparation = await this.withTransaction(async (client) => {
       const locked = (
         await client.query(
@@ -743,13 +752,22 @@ class HepsiburadaActionService {
           latestQuote,
         );
       }
-      dispatchStarted = true;
-      submission = await this.hepsiburada.submitPriceUpdate({
-        merchantSku: product.merchant_sku || product.barcode,
-        hbSku: product.hb_sku || product.marketplace_product_id,
-        price: Number(locked.proposed_price),
+      submission = await dispatch((permit) => {
+        dispatchStarted = true;
+        return this.hepsiburada.submitPriceUpdate(
+          {
+            merchantSku: product.merchant_sku || product.barcode,
+            hbSku: product.hb_sku || product.marketplace_product_id,
+            price: Number(locked.proposed_price),
+          },
+          permit,
+        );
       });
     } catch (error) {
+      if (!dispatchStarted && error.code === "PRICE_DISPATCH_PAUSED") {
+        await this.actions.releaseUnsentClaim(locked);
+        throw error;
+      }
       if (dispatchStarted) {
         // SENDING is deliberately nonterminal. A timeout/missing upload ID does
         // not prove rejection, and must not free findOpen or permit a retry.

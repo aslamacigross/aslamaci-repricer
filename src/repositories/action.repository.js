@@ -667,6 +667,15 @@ class ActionRepository {
     );
   }
 
+  async releaseUnsentClaim(action) {
+    await this.db.query(
+      `UPDATE repricer_actions
+       SET status='APPROVED', approved_by=$2, approved_at=$3, updated_at=NOW()
+       WHERE id=$1 AND status='SENDING' AND sent_at IS NULL AND batch_id IS NULL`,
+      [action.id, action.approved_by, action.approved_at],
+    );
+  }
+
   async updateStatus(id, status, fields = {}, client = this.db) {
     return (
       await client.query(

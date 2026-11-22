@@ -14,6 +14,7 @@ const { RepricerService } = require("./services/repricer.service");
 const {
   HepsiburadaFloorRecoveryService,
 } = require("./services/hepsiburada-floor-recovery.service");
+const { PriceDispatchGate } = require("./services/price-dispatch-gate.service");
 const { ActionService } = require("./services/action.service");
 const {
   HepsiburadaActionService,
@@ -99,9 +100,12 @@ function transactionFor(db) {
 function createContainer(overrides = {}) {
   const db = overrides.db || pool;
   const transaction = overrides.withTransaction || transactionFor(db);
+  const dispatchGate = new PriceDispatchGate(db, transaction);
   const auth = overrides.auth || new AuthService();
   const trendyol = overrides.trendyol || new TrendyolService();
   const hepsiburada = overrides.hepsiburada || new HepsiburadaService();
+  if (!overrides.trendyol) trendyol.dispatchGate = dispatchGate;
+  if (!overrides.hepsiburada) hepsiburada.dispatchGate = dispatchGate;
   const audit = overrides.audit || new AuditRepository(db);
   const settings = overrides.settings || new SettingsRepository(db);
   const products = overrides.products || new ProductRepository(db);
@@ -175,6 +179,7 @@ function createContainer(overrides = {}) {
     overrides.actionService ||
     new ActionService({
       db,
+      dispatchGate,
       withTransaction: transaction,
       actions,
       products,
@@ -186,6 +191,7 @@ function createContainer(overrides = {}) {
   const hepsiburadaActionService =
     overrides.hepsiburadaActionService ||
     new HepsiburadaActionService({
+      dispatchGate,
       withTransaction: transaction,
       actions,
       products,
@@ -211,6 +217,7 @@ function createContainer(overrides = {}) {
   const hepsiburadaAutoRepricer =
     overrides.hepsiburadaAutoRepricer ||
     new HepsiburadaAutoRepricerService({
+      dispatchGate,
       repricer,
       actions,
       products,
@@ -221,7 +228,8 @@ function createContainer(overrides = {}) {
     });
   const maintenance = new MaintenanceService(db, env.logRetentionDays);
   const jobService =
-    overrides.jobService || new JobService({ db, repository: jobs });
+    overrides.jobService ||
+    new JobService({ db, repository: jobs, dispatchGate });
   const fileMarket = overrides.fileMarket || new FileMarketService();
   const bizimMarket = overrides.bizimMarket || new BizimMarketService();
   const bimMarket = overrides.bimMarket || new BimMarketService();
@@ -383,6 +391,8 @@ function createContainer(overrides = {}) {
   jobService.register("run-auto-repricer", async () => {
     const global = await repricer.globalSettings();
     const verification = await learning.verifyPendingActions();
+    if (await dispatchGate.isPaused())
+      return { metadata: { priceDispatchPaused: true, verification } };
     const openAutomationActions =
       global.dryRun || !global.repricerEnabled
         ? []
@@ -405,6 +415,7 @@ function createContainer(overrides = {}) {
       failed = 0,
       stale = 0;
     const itemErrors = [];
+    let priceDispatchPaused = false;
     const actionById = new Map();
     for (const action of openAutomationActions)
       actionById.set(action.id, action);
@@ -422,6 +433,10 @@ function createContainer(overrides = {}) {
         await actionService.apply(action.id, "system");
         successful++;
       } catch (error) {
+        if (error.code === "PRICE_DISPATCH_PAUSED") {
+          priceDispatchPaused = true;
+          break;
+        }
         if (["PRICE_MISMATCH", "MARKET_PRICE_MISMATCH"].includes(error.code)) {
           stale++;
           continue;
@@ -446,6 +461,7 @@ function createContainer(overrides = {}) {
         created: generated.created,
         skipped: generated.skipped,
         openAutomation: openAutomationActions.length,
+        priceDispatchPaused,
         stale,
         verification,
         itemErrors,
@@ -620,6 +636,7 @@ function createContainer(overrides = {}) {
     hepsiburadaAutoRepricer,
     learning,
     hepsiburadaLearning,
+    dispatchGate,
     jobService,
   };
 }

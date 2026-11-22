@@ -1575,10 +1575,12 @@ class HepsiburadaService {
     }
   }
 
-  async postListingUpload(kind, rows) {
+  async postListingUpload(kind, rows, dispatchPermit) {
     if (this.environment === "production") {
-      if (kind === "price") this.assertLivePriceUpdateAllowed();
-      else if (!this.mutationsEnabled()) {
+      if (kind === "price") {
+        this.assertLivePriceUpdateAllowed();
+        this.dispatchGate?.consume(dispatchPermit, "HEPSIBURADA");
+      } else if (!this.mutationsEnabled()) {
         const error = new Error("Hepsiburada mutasyon anahtarı kapalı");
         error.status = 409;
         error.code = "HEPSIBURADA_MUTATIONS_DISABLED";
@@ -1613,7 +1615,7 @@ class HepsiburadaService {
     );
   }
 
-  async submitPriceUpdate({ merchantSku, hbSku, price }) {
+  async submitPriceUpdate({ merchantSku, hbSku, price }, dispatchPermit) {
     this.assertLivePriceUpdateAllowed();
     const normalizedMerchantSku = String(merchantSku || "").trim();
     const normalizedHbSku = String(hbSku || "").trim();
@@ -1631,13 +1633,17 @@ class HepsiburadaService {
       error.code = "HEPSIBURADA_PRICE_UPDATE_INVALID";
       throw error;
     }
-    const response = await this.postListingUpload("price", [
-      {
-        hepsiburadaSku: normalizedHbSku,
-        merchantSku: normalizedMerchantSku,
-        price: normalizedPrice,
-      },
-    ]);
+    const response = await this.postListingUpload(
+      "price",
+      [
+        {
+          hepsiburadaSku: normalizedHbSku,
+          merchantSku: normalizedMerchantSku,
+          price: normalizedPrice,
+        },
+      ],
+      dispatchPermit,
+    );
     const uploadId = responseId(response);
     if (!uploadId) {
       const error = new Error(

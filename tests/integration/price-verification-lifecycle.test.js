@@ -18,6 +18,9 @@ const {
   HepsiburadaActionService,
 } = require("../../src/services/hepsiburada-action.service");
 const { LearningService } = require("../../src/services/learning.service");
+const {
+  PriceDispatchGate,
+} = require("../../src/services/price-dispatch-gate.service");
 const { SyncService } = require("../../src/services/sync.service");
 
 let db,
@@ -26,6 +29,7 @@ let db,
   products,
   repricer,
   approval,
+  gate,
   executors,
   learning,
   provider,
@@ -84,6 +88,7 @@ test.beforeEach(async () => {
   }
   actions = new ActionRepository(db);
   products = new ProductRepository(db);
+  gate = new PriceDispatchGate(db, actions.withTransaction);
   repricer = new RepricerService({
     db,
     actions,
@@ -109,12 +114,15 @@ test.beforeEach(async () => {
   }
   const ty = provider.TRENDYOL;
   const trendyol = {
-    getProductByBarcode: async () =>
-      ty.missing
+    getProductByBarcode: async () => {
+      await ty.beforeRead?.();
+      return ty.missing
         ? null
-        : { barcode: "VERIFY", salePrice: ty.price, listPrice: ty.price },
+        : { barcode: "VERIFY", salePrice: ty.price, listPrice: ty.price };
+    },
     updatePrices: async () => {
       posts.TRENDYOL++;
+      await ty.beforeResponse?.();
       if (ty.postError) throw new Error("mock response lost");
       return ty.noReceipt ? {} : { batchRequestId: `TY-${posts.TRENDYOL}` };
     },
@@ -137,6 +145,7 @@ test.beforeEach(async () => {
   };
   approval = new ActionService({
     db,
+    dispatchGate: gate,
     actions,
     products,
     repricer,
@@ -153,24 +162,31 @@ test.beforeEach(async () => {
   });
   const hb = provider.HEPSIBURADA;
   const hbExecutor = new HepsiburadaActionService({
+    dispatchGate: gate,
     actions,
     products,
     repricer,
     withTransaction: actions.withTransaction,
     hepsiburada: {
       livePriceUpdatesEnabled: () => true,
-      readListingForPrice: async () =>
-        hb.missing
+      readListingForPrice: async () => {
+        await hb.beforeRead?.();
+        return hb.missing
           ? null
           : {
               merchantSku: hb.wrongIdentity ? "OTHER" : "VERIFY",
               hbSku: "HB-VERIFY",
               price: hb.price,
               availableStock: 10,
-            },
+            };
+      },
       submitPriceUpdate: async () => {
         posts.HEPSIBURADA++;
-        if (hb.postError) throw new Error("mock response lost");
+        await hb.beforeResponse?.();
+        if (hb.postError)
+          throw hb.postError instanceof Error
+            ? hb.postError
+            : new Error("mock response lost");
         return {
           uploadId: `HB-${posts.HEPSIBURADA}`,
           response: { status: "Accepted" },
@@ -712,4 +728,347 @@ test("job failure compare-and-set cannot overwrite a newer dispatch state", asyn
   });
   assert.equal(update, undefined);
   assert.equal((await actions.get(first.id)).status, "AWAITING_RESULT");
+});
+
+function barrier() {
+  let resolve;
+  const ready = new Promise((done) => {
+    resolve = done;
+  });
+  return { ready, resolve };
+}
+
+for (const marketplace of ["TRENDYOL", "HEPSIBURADA"]) {
+  test(`${marketplace}: gate closure during final provider GET preserves human approval`, async () => {
+    const action = (await generate(marketplace)).items[0];
+    await approval.approve(action.id, "human");
+    const approved = await actions.get(action.id);
+    const entered = barrier(),
+      release = barrier();
+    provider[marketplace].beforeRead = async () => {
+      entered.resolve();
+      await release.ready;
+    };
+    const applying = executors[marketplace].apply(action.id, "system");
+    const rejection = assert.rejects(applying, {
+      code: "PRICE_DISPATCH_PAUSED",
+    });
+    await entered.ready;
+    const otherWorker = new PriceDispatchGate(db, actions.withTransaction);
+    const closed = await otherWorker.setClosed(true);
+    assert.equal(closed.quiescent, false);
+    assert.equal(closed.tickets[0].phase, "preparing");
+    release.resolve();
+    await rejection;
+    assert.equal((await otherWorker.status()).quiescent, true);
+    const saved = await actions.get(action.id);
+    assert.equal(saved.status, "APPROVED");
+    assert.equal(saved.approved_by, approved.approved_by);
+    assert.deepEqual(saved.approved_at, approved.approved_at);
+    assert.equal(posts[marketplace], 0);
+  });
+
+  test(`${marketplace}: close while POST runs drains receipt and permits verification while closed`, async () => {
+    const action = (await generate(marketplace)).items[0];
+    await approval.approve(action.id, "human");
+    const entered = barrier(),
+      release = barrier();
+    provider[marketplace].beforeResponse = async () => {
+      entered.resolve();
+      await release.ready;
+    };
+    const applying = executors[marketplace].apply(action.id, "human");
+    await entered.ready;
+    const otherWorker = new PriceDispatchGate(db, actions.withTransaction);
+    const closed = await otherWorker.setClosed(true);
+    assert.equal(closed.quiescent, false);
+    assert.equal(closed.tickets[0].phase, "authorized");
+    await assert.rejects(executors[marketplace].apply(action.id, "other"), {
+      code: "PRICE_DISPATCH_PAUSED",
+    });
+    await assert.rejects(otherWorker.setClosed(false));
+    release.resolve();
+    await applying;
+    assert.equal((await otherWorker.status()).quiescent, true);
+    const sent = await actions.get(action.id);
+    assert.equal(sent.status, "AWAITING_RESULT");
+    assert.equal(sent.api_response.dispatchReceipt.outcome, "ACCEPTED");
+    provider[marketplace].price = Number(sent.proposed_price);
+    provider[marketplace].status = "SUCCESS";
+    await learning[marketplace].verifyPendingActions();
+    assert.equal((await actions.get(action.id)).status, "SUCCESS");
+    await otherWorker.setClosed(false);
+    await assert.rejects(executors[marketplace].apply(action.id, "human"), {
+      code: "DUPLICATE_APPLY",
+    });
+    assert.equal(posts[marketplace], 1);
+  });
+
+  test(`${marketplace}: accepted provider with unavailable receipt persistence leaves durable review ticket`, async () => {
+    const action = (await generate(marketplace)).items[0];
+    await approval.approve(action.id, "human");
+    actions[
+      marketplace === "TRENDYOL"
+        ? "recordTrendyolSubmission"
+        : "recordHbSubmission"
+    ] = async () => {
+      throw new Error("receipt unavailable");
+    };
+    await assert.rejects(executors[marketplace].apply(action.id, "human"), {
+      code:
+        marketplace === "TRENDYOL"
+          ? "TY_SUBMISSION_PERSISTENCE_UNCERTAIN"
+          : "HB_SUBMISSION_PERSISTENCE_UNCERTAIN",
+    });
+    const closed = await gate.setClosed(true);
+    assert.equal(closed.quiescent, false);
+    assert.equal(closed.tickets[0].phase, "requires_reconciliation");
+    assert.equal((await actions.get(action.id)).status, "SENDING");
+    assert.equal(posts[marketplace], 1);
+    await assert.rejects(gate.setClosed(false));
+  });
+}
+
+test("closed gate rejects HTTP apply and manual price jobs while scheduler verification and stock/order/supplier jobs remain available", async () => {
+  const express = require("express");
+  const request = require("supertest");
+  const { createContainer } = require("../../src/container");
+  const { repricerRoutes } = require("../../src/routes/repricer.routes");
+  const { systemRoutes } = require("../../src/routes/system.routes");
+  const {
+    PriceDispatchGate,
+  } = require("../../src/services/price-dispatch-gate.service");
+  const { JobService } = require("../../src/services/job.service");
+  const container = createContainer({
+    db,
+    withTransaction: actions.withTransaction,
+    actions,
+    products,
+    repricer,
+    actionService: approval,
+    hepsiburadaActionService: executors.HEPSIBURADA,
+    hepsiburada: executors.HEPSIBURADA.hepsiburada,
+    trendyol: approval.trendyol,
+    learning: learning.TRENDYOL,
+    hepsiburadaLearning: learning.HEPSIBURADA,
+  });
+  const received = await submitted("HEPSIBURADA");
+  provider.HEPSIBURADA.price = Number(received.proposed_price);
+  provider.HEPSIBURADA.status = "SUCCESS";
+  const action = (await generate("TRENDYOL")).items[0];
+  await approval.approve(action.id, "human");
+  await gate.setClosed(true);
+  const app = express();
+  app.use((req, res, next) => {
+    req.user = { username: "human" };
+    next();
+  });
+  app.use(express.json(), repricerRoutes(container), systemRoutes(container));
+  app.use((error, req, res, next) => {
+    void next;
+    res.status(error.status ?? 500).json({ code: error.code });
+  });
+  const manualApply = await request(app)
+    .post(`/actions/${action.id}/apply`)
+    .expect(503);
+  assert.equal(manualApply.body.code, "PRICE_DISPATCH_PAUSED");
+  for (const marketplace of ["TRENDYOL", "HEPSIBURADA"]) {
+    const auto = await request(app)
+      .post("/repricer/run-auto")
+      .send({ marketplace })
+      .expect(503);
+    assert.equal(auto.body.code, "PRICE_DISPATCH_PAUSED");
+  }
+  for (const name of ["run-auto-repricer", "run-auto-hepsiburada-repricer"]) {
+    const manual = await request(app).post(`/jobs/${name}/run`).expect(503);
+    assert.equal(manual.body.code, "PRICE_DISPATCH_PAUSED");
+    const scheduler = await container.jobService.handlers[name]();
+    assert.equal(scheduler.metadata.priceDispatchPaused, true);
+  }
+  assert.equal((await actions.get(received.id)).status, "SUCCESS");
+  assert.equal(posts.TRENDYOL, 0);
+  assert.equal(posts.HEPSIBURADA, 1);
+  assert.equal((await actions.get(action.id)).status, "APPROVED");
+
+  if (!raw.realPostgres) return;
+  const unrelated = new JobService({
+    db,
+    dispatchGate: new PriceDispatchGate(db, actions.withTransaction),
+    repository: container.jobs,
+  });
+  for (const name of ["sync-orders", "sync-stock", "sync-supplier"]) {
+    unrelated.register(name, async () => ({ processed: 1 }));
+    assert.equal(
+      (await unrelated.run(name, { source: "web" })).status,
+      "SUCCESS",
+    );
+  }
+});
+
+test("a container's live provider transports refuse calls without an executor permit", async () => {
+  const { createContainer } = require("../../src/container");
+  const container = createContainer({
+    db,
+    withTransaction: actions.withTransaction,
+  });
+  const ty = container.actionService.trendyol;
+  const hb = container.hepsiburadaActionService.hepsiburada;
+  ty.request = () => assert.fail("Trendyol transport called without a permit");
+  hb.request = () => assert.fail("HB transport called without a permit");
+  hb.assertLivePriceUpdateAllowed = () => {};
+  await assert.rejects(ty.updatePrices([], { dryRun: false }), {
+    code: "PRICE_DISPATCH_PAUSED",
+  });
+  await assert.rejects(hb.postListingUpload("price", []), {
+    code: "PRICE_DISPATCH_PAUSED",
+  });
+});
+
+for (const mode of ["graceful", "deadline", "SIGKILL"]) {
+  test(
+    `real process shutdown ${mode} keeps receipt or durable UNKNOWN barrier`,
+    { skip: process.env.ASLAMACI_HB_DATABASE !== "postgres", timeout: 12000 },
+    async (t) => {
+      const { spawn } = require("node:child_process");
+      const { once } = require("node:events");
+      const action = (await generate("TRENDYOL")).items[0];
+      await approval.approve(action.id, "human");
+      const database = (await db.query("SELECT current_database() AS name"))
+        .rows[0].name;
+      const source = `
+      const { once } = require("node:events");
+      const { Pool } = require("pg");
+      const { ActionRepository } = require("./src/repositories/action.repository");
+      const { PriceDispatchGate } = require("./src/services/price-dispatch-gate.service");
+      const { createShutdown } = require("./src/services/shutdown");
+      const db = new Pool({ host: process.env.ASLAMACI_DISPOSABLE_PG_ROOT,
+        port: Number(process.env.ASLAMACI_DISPOSABLE_PG_PORT), user: "pilot_test",
+        database: process.env.PROBE_DATABASE });
+      const actions = new ActionRepository(db);
+      const gate = new PriceDispatchGate(db, actions.withTransaction);
+      const server = require("node:http").createServer();
+      server.listen(0, "127.0.0.1");
+      const shutdown = createShutdown({server, pool: db, jobService: {stopScheduler(){}},
+        dispatchGate: gate, timeoutMs: Number(process.env.PROBE_DEADLINE)});
+      process.on("SIGTERM", () => {
+        void shutdown("SIGTERM");
+        process.send("draining");
+      });
+      void gate.run(process.env.PROBE_ACTION, "TRENDYOL", async (dispatch) => {
+        await actions.updateStatus(process.env.PROBE_ACTION, "SENDING");
+        await dispatch(async () => {
+          const response = once(process, "message");
+          process.send("post-started");
+          await response;
+        });
+        await actions.withTransaction((client) => actions.recordTrendyolSubmission(
+          process.env.PROBE_ACTION, "mock-receipt", "human",
+          {dispatchReceipt: {outcome: "ACCEPTED"}}, client));
+      });
+    `;
+      const child = spawn(process.execPath, ["-e", source], {
+        env: {
+          ...process.env,
+          PROBE_DATABASE: database,
+          PROBE_ACTION: String(action.id),
+          PROBE_DEADLINE: mode === "deadline" ? "1000" : "8000",
+        },
+        stdio: ["ignore", "ignore", "inherit", "ipc"],
+      });
+      t.after(() => {
+        if (child.exitCode === null && child.signalCode === null)
+          child.kill("SIGKILL");
+      });
+      const exited = once(child, "exit");
+      assert.equal((await once(child, "message"))[0], "post-started");
+      const closed = await gate.setClosed(true);
+      assert.equal(closed.quiescent, false);
+      if (mode === "SIGKILL") {
+        child.kill("SIGKILL");
+        assert.deepEqual(await exited, [null, "SIGKILL"]);
+      } else {
+        const message = once(child, "message");
+        child.kill("SIGTERM");
+        assert.equal((await message)[0], "draining");
+        if (mode === "graceful") child.send("mock-provider-accepted");
+        assert.deepEqual(await exited, [mode === "deadline" ? 1 : 0, null]);
+      }
+      const saved = await actions.get(action.id);
+      if (mode !== "graceful") {
+        assert.equal(saved.status, "SENDING");
+        assert.equal((await gate.status()).quiescent, false);
+        await assert.rejects(gate.setClosed(false));
+        const [ticket] = closed.tickets;
+        await gate.retireStoppedWorkerTicket(ticket.id, ticket.owner);
+        await gate.setClosed(false);
+        await assert.rejects(approval.apply(action.id, "human"), {
+          code: "DUPLICATE_APPLY",
+        });
+      } else {
+        assert.equal(saved.status, "AWAITING_RESULT");
+        assert.equal(saved.batch_id, "mock-receipt");
+        assert.equal((await gate.status()).quiescent, true);
+      }
+    },
+  );
+}
+
+test("HB 429 lets the provider call drain while the SKU remains blocked after reopening", async () => {
+  const marketplace = "HEPSIBURADA";
+  const action = (await generate(marketplace)).items[0];
+  await approval.approve(action.id, "human");
+  provider[marketplace].postError = Object.assign(new Error("HTTP 429"), {
+    status: 429,
+    code: "HTTP_429",
+    retryAfterMs: 2500,
+  });
+  await assert.rejects(executors[marketplace].apply(action.id, "human"), {
+    status: 429,
+    code: "HB_SUBMISSION_OUTCOME_UNKNOWN",
+    retryAfterMs: 2500,
+  });
+  assert.equal((await gate.setClosed(true)).quiescent, true);
+  assert.equal(
+    (await actions.get(action.id)).api_response.dispatch.code,
+    "HTTP_429",
+  );
+  await gate.setClosed(false);
+  await assert.rejects(executors[marketplace].apply(action.id, "human"), {
+    code: "DUPLICATE_APPLY",
+  });
+  assert.equal(posts[marketplace], 1);
+});
+
+test("loss of the final gate transaction after POST starts waits for receipt and retains the ticket", async () => {
+  const action = (await generate("TRENDYOL")).items[0];
+  await approval.approve(action.id, "human");
+  let transactionCount = 0;
+  const worker = new PriceDispatchGate(db, (work) =>
+    actions.withTransaction(async (client) => {
+      const current = ++transactionCount;
+      const value = await work(client);
+      if (current === 2) throw new Error("simulated gate transaction rollback");
+      return value;
+    }),
+  );
+  approval.dispatchGate = worker;
+  const entered = barrier(),
+    unblock = barrier();
+  provider.TRENDYOL.beforeResponse = async () => {
+    entered.resolve();
+    await unblock.ready;
+  };
+  const applying = approval.apply(action.id, "human");
+  await entered.ready;
+  const closed = await gate.setClosed(true);
+  assert.equal(closed.quiescent, false);
+  assert.equal(closed.tickets[0].phase, "preparing");
+  unblock.resolve();
+  await applying;
+  assert.equal((await actions.get(action.id)).status, "AWAITING_RESULT");
+  assert.equal(
+    (await gate.status()).tickets[0].phase,
+    "requires_reconciliation",
+  );
+  assert.equal(posts.TRENDYOL, 1);
 });

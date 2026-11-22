@@ -294,8 +294,9 @@ class TrendyolService {
       `/finance/che/sellers/${env.trendyolSupplierId}/cargo-invoice/${encodeURIComponent(invoiceSerialNumber)}/items?${query}`,
     );
   }
-  async updatePrices(items, { dryRun = true } = {}) {
+  async updatePrices(items, { dryRun = true, dispatchPermit } = {}) {
     if (dryRun) return { dryRun: true, itemCount: items.length, items };
+    this.dispatchGate?.consume(dispatchPermit, "TRENDYOL");
     return this.request(
       `/inventory/sellers/${env.trendyolSupplierId}/products/price-and-inventory`,
       { method: "POST", body: JSON.stringify({ items }) },
