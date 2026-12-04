@@ -42,32 +42,126 @@ aksiyonuna status değişikliği ya da ikinci gönderim yapmaz. Makbuz, audit bo
 yeni SENDING ve provider sonucu belirsizliği ayrıca kontrol edilir. Tek başına
 `quiescent` provider kabulü veya uygulanan fiyat anlamına gelmez.
 
-## İlk yayın — NO-GO
+## R1 ilk geçiş — ayrı canlı operasyon onayı
 
-Eski worker merkezi kayda katılmaz. Job disable, yalnız scheduler girişini
-kapatır. Mevcut HTTP bakım modu tüm API yazmalarını etkiler ve middleware'i
-geçmiş handler'ları saymaz. Fiyat yollarındaki bir anlık sıfır lock, sıfır
-SENDING farkı veya tamamlanmış HTTP logları karşılıklı exclusion kanıtı
-sağlamaz. Canlı eski worker'ın dış fiyat çağrısına eşlik eden bütün aktif
-handler'ları gösterecek ve yeni girişleri durduracak doğrulanmış bir kontrol
-bulunamadı.
+Eski worker iki fiyat job'ını advisory lock altında çalıştırır. Manuel apply
+ve iki otomatik executor, provider POST öncesinde aynı DB'de aksiyonu
+`SENDING` yapıp commit eder. Geçici iki DB trigger'ı bu sınırları korur.
+Bunlar onaylı bakım penceresinde operatör tarafından kurulur ve kaldırılır.
+Uygulama migration'ı değildir. Sipariş, stok, tedarikçi ve mevcut makbuz
+işlemlerinin girişleri açık kalır. Genel bakım modu gerekmez.
 
-Ayrı operasyon onayı gerektiren en dar geçiş, eski deployment'ın doğrudan
-erişimini de kapsayacak şekilde `POST /api/actions/:id/apply`,
-`POST /api/repricer/run-auto` ve fiyat job-run girişlerini
-geçici olarak reddeden ve kabul edilmiş istekleri izleyebilen giriş katmanı
-ile yalnız iki otomatik fiyat job'ının geçici kısıtlanmasıdır. Bu kontrol
-canlıda doğrulanana ve mevcut istekler bittikten sonra makbuz/audit ile
-mutabakat sağlanana kadar bootstrap NO-GO. Böyle bir kontrol devreye
-alınamıyorsa daha geniş yazma bakım penceresi ve eski process'in kesin
-quiescence kanıtı ayrıca tasarlanıp onaylanır. Uygulanmış gibi sayılmaz.
+1. **Hazırlık.** Exact R1 SHA ve aynı canonical başlangıcını doğrula.
+   Railway ERP/PostgreSQL sağlığı, 042/44, 044 sütunu yokluğu ve temiz staged
+   config kontrol edilir. Taze tutarlı AES-256 yedek, checksum ve manifest
+   alınır. 21 Kasım restore kanıtını ilişkilendir. TY/HB job ayarlarını
+   ve gate'in önceki durumunu kaydet. Açık aksiyon, makbuz, audit debt ve
+   tarihsel UNKNOWN envanterini al. Nihai SHA, pencere ve aşağıdaki geçici DDL için tek operasyon onayı
+   alındıktan sonra canlı adımlar başlar.
+2. **Giriş izolasyonu.** Yalnız iki otomatik fiyat job'ını geçici devre dışı
+   bırak. Ayrılmış PostgreSQL oturumunda aşağıdaki kurulum işlemini çalıştır.
+   Her iki advisory lock alınmadan yeni fiyat claim bariyeri kurulmaz.
+   Trigger'lar commit olunca oturum kaybında da kalır. Manuel fiyat
+   job-run, `run-auto` ve doğrudan HTTP apply yeni gönderim başlatamaz.
+   Eski worker'da geçici DB hatası beklenir. Etkin iki trigger katalogdan
+   doğrulanır.
+3. **Aktif işlem mutabakatı.** Bariyer commit'inden sonra `SENDING`
+   envanterini tekrar sorgula. Commit'ten önce claim almış manuel işler
+   makbuz veya kesin şekilde kaydedilmiş sonuçla bitene kadar izlenir.
+   Makbuz yeni bir `AWAITING_RESULT` için yeterlidir. Yalnız daha önce
+   handler'ı kapandığı kanıtlanmış tarihsel UNKNOWN kayıtları açık kalabilir.
+   Yeni makbuzsuz SENDING, audit debt, eksik sahiplik kanıtı, tüketilemeyen
+   job lock veya DDL lock hatası NO-GO. Sırf süre geçtiği için shutdown verme.
+4. **Yayın.** R1 kaynaklarındaki CLI ile ortak gate'i `close` yap ve
+   `closed=true`, `quiescent=true`, sıfır ticket doğrula. Bu adımlar
+   sağlandığında onaylı exact SHA'ya lokal FF-only ve normal push yapılır.
+   Railway auto-deploy beklenir. İki geçici trigger ve gate yeni worker
+   başlarken kapalı kalır.
+5. **Gate canlı doğrulaması.** Railway SUCCESS ve exact SHA, eski replica
+   yokluğu, tek yeni replica, PostgreSQL/ERP sağlığı ve ledger 042/44
+   doğrulanır. Etkin teardown değerleri kaydedilir. Manuel fiyat job-run
+   girişinde yeni gate'in `503 PRICE_DISPATCH_PAUSED` cevabı gözlenir.
+   Burada fiyat apply testi için yeni aksiyon oluşturulmaz.
+6. **Normalleşme.** Yeni worker dışında fiyat yürütücüsü kalmadıysa ve gate
+   hâlâ kapalı/quiescent ise yalnız iki geçici trigger ve işlevlerini
+   kaldır. Kaydedilmiş TY/HB job değerlerini geri yükle. Gate kapalıyken
+   verification çalışmasını kontrol et, sonra gate'i aç.
+7. **Kabul.** Doğal TY/HB iş koşuları ve normal receipt/verification,
+   sipariş/stok/tedarikçi sağlık durumu, TY/HB File selector ve Products
+   kahve araması salt okunur doğrulanır. Yeni makbuzsuz gönderim veya audit
+   debt görülürse yeniden kapat ve incelemeye al.
+8. **Başarısızlık.** Push öncesinde eksik kanıt varsa yayınlama. Canonical
+   eski SHA'da ve yeni worker oluşmadıysa, güvenli eski işleyişe dönüş
+   kararıyla trigger'ları kaldırıp kaydedilen job ayarlarını ve önceki gate
+   durumunu geri yükle. Yeni belirsizlik varsa kapalı tut.
+   Push sonrası başarısızlıkta gate ve iki bariyer kapalı kalır. Fiyat
+   job'larının gerçek durumunu kaydet. Sağlık ve worker sahipliği
+   bilinmeden otomatik rollback veya gate açma yapılmaz. Bilinen UNKNOWN
+   aksiyonlara statü yazma veya otomatik yeniden gönderim yapılmaz.
 
-Kayıt henüz oluşturulmamışsa normal çalışma varsayılanı açıktır.
-Bootstrap'ta yeni replica başlamadan önce ortak gate kapalı olmalı. Eski
-worker önceden izole edilmiş ve boş olmalı. Yeni SHA, health/readiness,
-`closed` ve `quiescent` durumu, 042/44 ledger ve eski replica'nın kaldırılması
-doğrulandıktan sonra kaydedilen job ayarları geri yüklenir ve gate açılır.
-Başlamış doğrulamalar ve tarihsel UNKNOWN kayıtları korunur.
+### Geçici bariyer kurulumu
+
+Aşağıdaki SQL yalnız ayrı onaylı oturumda ve canonical kapsamı doğrulandıktan
+sonra çalıştırılır. Lock alamazsa işlem rollback edilir. Bekleyen sorguların
+önüne geçmek için uzun süre tablo kilidi tutulmaz.
+
+```sql
+BEGIN;
+SET TRANSACTION ISOLATION LEVEL READ COMMITTED;
+SET LOCAL lock_timeout = '2s';
+SET LOCAL statement_timeout = '5s';
+DO $$
+BEGIN
+  IF NOT pg_try_advisory_xact_lock(hashtext('aslamaci:run-auto-hepsiburada-repricer'))
+     OR NOT pg_try_advisory_xact_lock(hashtext('aslamaci:run-auto-repricer')) THEN
+    RAISE EXCEPTION 'R1 price job still active' USING ERRCODE = '55P03';
+  END IF;
+END
+$$;
+LOCK TABLE public.job_runs, public.repricer_actions IN SHARE ROW EXCLUSIVE MODE NOWAIT;
+CREATE FUNCTION public.erp30_r1_hold_price_job() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF NEW.job_name IN ('run-auto-hepsiburada-repricer', 'run-auto-repricer') THEN
+    RAISE EXCEPTION 'R1 price job maintenance' USING ERRCODE = '55000';
+  END IF;
+  RETURN NEW;
+END
+$$;
+CREATE FUNCTION public.erp30_r1_hold_price_claim() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF NEW.marketplace IN ('TRENDYOL', 'HEPSIBURADA') AND NEW.status = 'SENDING' THEN
+    IF TG_OP = 'INSERT' OR OLD.status IS DISTINCT FROM 'SENDING' THEN
+      RAISE EXCEPTION 'R1 price dispatch maintenance' USING ERRCODE = '55000';
+    END IF;
+  END IF;
+  RETURN NEW;
+END
+$$;
+CREATE TRIGGER erp30_r1_hold_price_job BEFORE INSERT ON public.job_runs
+  FOR EACH ROW EXECUTE FUNCTION public.erp30_r1_hold_price_job();
+CREATE TRIGGER erp30_r1_hold_price_claim BEFORE INSERT OR UPDATE
+  ON public.repricer_actions FOR EACH ROW
+  EXECUTE FUNCTION public.erp30_r1_hold_price_claim();
+COMMIT;
+```
+
+### Geçici bariyer kaldırma
+
+Yalnız geçiş prosedüründeki adım 6 ya da onaylı eski işleyişe dönüş için.
+Tek işlem başarısız olursa koruma eksiksiz kalır ve sonraki adım durur.
+
+```sql
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+SET LOCAL statement_timeout = '5s';
+DROP TRIGGER erp30_r1_hold_price_claim ON public.repricer_actions;
+DROP TRIGGER erp30_r1_hold_price_job ON public.job_runs;
+DROP FUNCTION public.erp30_r1_hold_price_claim();
+DROP FUNCTION public.erp30_r1_hold_price_job();
+COMMIT;
+```
+
+PostgreSQL DDL lock davranışı için [PostgreSQL 18 kilitleme belgesi](https://www.postgresql.org/docs/18/explicit-locking.html).
 
 ## Gate'e katılan worker'larla sonraki yayın
 
@@ -96,12 +190,11 @@ Provider kabulü ve yerel DB commit arasında atomik işlem yoktur.
 
 ## Sıra ve HB 429 takibi
 
-Gate bootstrap ve canlı doğrulama geçtikten sonra File Market exact kaynak
-ayrı entegrasyon paketine alınabilir. Orijinal File Market commit'i
-`7001f674eda4dc1172605fa4546b83062e349527` değiştirilmez. Bu commit gate
-yayınından sonra tek başına FF-only hedef olamaz. İki dalın ancestry'sini
-koruyan ve selector blob'ları aynı kalan ayrı bir exact aday ve onay gerekir.
-Tek migrator, HB 044, own-price drift ve recovery ayrı paketlerdir.
+R1 entegrasyon adayı Gate ve File Market commit'lerinin ancestry'sini korur.
+Orijinal File Market commit'i `7001f674eda4dc1172605fa4546b83062e349527`
+değiştirilmez. Tek migrator, HB 044, own-price drift ve recovery ayrı
+paketlerdir. Kapanış sırası [ERP 3.0 Release Train panosunda](../IMPLEMENTATION_STATUS.md)
+takip edilir.
 
 HB kapasite çalışmasında merchant bazlı durable pending upload görünümü,
 status polling, sağlayıcının kanıtlanmış sınırına göre backpressure,
