@@ -1,5 +1,9 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const express = require("express");
+const request = require("supertest");
+const { mappingAutomationRoutes } = require("../../src/routes/mapping-automation.routes");
+const { MappingAutomationService } = require("../../src/services/mapping-automation.service");
 const { migrate } = require("../../src/db/migrate");
 const { createPglitePool } = require("../helpers/pglite-pool");
 const {
@@ -937,6 +941,68 @@ test("supplier selector server-side search canonical ve selected bilgiyi döndü
   const costItems = await service.searchCostItems({ search: "", page: 1, limit: 20 });
   assert.ok(costItems.total >= 1);
   assert.ok(costItems.items.some((row) => Number(row.id) === Number(item.id)));
+});
+
+test("selector pages matching offers before joining their legacy choices", async (t) => {
+  const { db, withTransaction } = await fixture();
+  t.after(() => db.end());
+  const amber = await addOffer(db, "Amber", 100, { supplier: "FILE_MARKET" });
+  const foam = await addOffer(db, "Köpük Çamaşır Suyu", 90, {
+    supplier: "FILE_MARKET",
+  });
+  const salt = await addOffer(db, "Tuz", 20, { supplier: "FILE_MARKET" });
+  await addOffer(db, "Bizim Tuz", 20, { supplier: "BIZIM_MARKET" });
+  for (const code of ["AMBER-A", "AMBER-B"]) {
+    await addCostItem(db, code);
+    await db.query(
+      "INSERT INTO cost_item_file_links(cost_item_code,file_market_item_id) VALUES($1,$2)",
+      [code, amber.id],
+    );
+  }
+  await linkOffer(db, await addCostItem(db, "SALT"), salt, { selected: true });
+  await db.query(
+    "UPDATE file_market_items SET last_seen_at=NOW() WHERE supplier_code='FILE_MARKET'",
+  );
+  const repository = new MappingAutomationRepository(db, withTransaction);
+  const app = express();
+  app.use("/api", mappingAutomationRoutes({
+    mappingAutomation: new MappingAutomationService({ repository }),
+  }));
+  const read = async (query = {}) => {
+    const response = await request(app)
+      .get("/api/supplier-price-pools/FILE_MARKET/items")
+      .query({ view: "selector", availability: "AVAILABLE", limit: 1, ...query })
+      .expect(200);
+    return response.body.data;
+  };
+  const first = await read();
+  assert.equal(first.total, 3);
+  assert.deepEqual(
+    first.items.map((row) => row.id),
+    [amber.id, amber.id],
+  );
+  assert.deepEqual(
+    first.items.map((row) => row.canonical_item_code),
+    ["AMBER-A", "AMBER-B"],
+  );
+  const second = await read({ page: 2 });
+  assert.equal(second.total, 3);
+  assert.deepEqual(
+    second.items.map((row) => row.id),
+    [foam.id],
+  );
+  for (const [search, expected, state] of [
+    ["köpük çamaşır suyu", foam, "UNLINKED_ELIGIBLE"],
+    ["tuz", salt, "LINKED"],
+  ]) {
+    const filtered = await read({ search });
+    assert.equal(filtered.total, 1);
+    assert.deepEqual(
+      filtered.items.map((row) => row.id),
+      [expected.id],
+    );
+    assert.equal(filtered.items[0].selection_state, state);
+  }
 });
 
 test("supplier selector linked, unlinked eligible ve blocked kayitlari siniflandirir", async (t) => {

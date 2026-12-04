@@ -472,16 +472,17 @@ export function CostSelector({
   const [manualOpen, setManualOpen] = useState(false);
   const requestSequence = useRef(0);
 
-  useEffect(() => {
-    setPage(1);
-    setResult(null);
-    setSearch("");
-    setManualOpen(false);
+  function resetResults() {
     requestSequence.current += 1;
-  }, [supplier]);
+    setResult(null);
+    setLoading(true);
+    setError("");
+  }
 
   useEffect(() => {
     const requestId = ++requestSequence.current;
+    let active = true;
+    const current = () => active && requestSequence.current === requestId;
     const timer = setTimeout(async () => {
       setLoading(true);
       setError("");
@@ -489,21 +490,44 @@ export function CostSelector({
         const params = new URLSearchParams({
           page: String(page),
           limit: "20",
+          view: "selector",
         });
         if (search.trim()) params.set("search", search.trim());
         const response = await get(
           `/api/supplier-price-pools/${supplier}/items?${params}`,
         );
-        if (requestSequence.current === requestId) setResult(response.data);
+        if (current()) setResult(response.data);
       } catch (nextError) {
-        if (requestSequence.current === requestId)
-          setError(errorMessage(nextError));
+        if (current()) setError(errorMessage(nextError));
       } finally {
-        if (requestSequence.current === requestId) setLoading(false);
+        if (current()) setLoading(false);
       }
     }, 250);
-    return () => clearTimeout(timer);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
   }, [supplier, search, page]);
+
+  const offers = new Map();
+  for (const item of result?.items || []) {
+    if (!offers.has(item.id)) offers.set(item.id, []);
+    offers.get(item.id).push(item);
+  }
+  const cards = Array.from(offers.values(), (rows) => {
+    // Keep all usable legacy choices when an offer has multiple cost links.
+    // A canonical owner may repeat across legacy rows, but is a single choice.
+    const choices = new Map();
+    for (const row of rows) {
+      if (
+        row.canonical_cost_item_id &&
+        (!row.selection_state || row.selection_state === "LINKED")
+      ) {
+        choices.set(row.canonical_cost_item_id, row);
+      }
+    }
+    return choices.size ? [...choices.values()] : [rows[0]];
+  });
 
   return (
     <div className="cost-selector" data-testid="shared-cost-selector">
@@ -512,7 +536,13 @@ export function CostSelector({
           <select
             aria-label="Tedarikçi"
             value={supplier}
-            onChange={(event) => setSupplier(event.target.value)}
+            onChange={(event) => {
+              resetResults();
+              setSupplier(event.target.value);
+              setPage(1);
+              setSearch("");
+              setManualOpen(false);
+            }}
           >
             {SUPPLIERS.map((item) => (
               <option value={item.code} key={item.code}>
@@ -525,6 +555,8 @@ export function CostSelector({
           <SearchInput
             value={search}
             onChange={(value) => {
+              if (value === search) return;
+              resetResults();
               setSearch(value);
               setPage(1);
             }}
@@ -551,11 +583,11 @@ export function CostSelector({
         <Loading label="Tedarikçi ürünleri aranıyor" />
       ) : error ? (
         <p className="cost-selector-error">{error}</p>
-      ) : !(result?.items || []).length ? (
+      ) : !cards.length ? (
         <Empty label="Bu aramayla eşleşen ürün yok" />
       ) : (
         <div className="cost-offer-results">
-          {result.items.map((item) => {
+          {cards.map(([item, ...alternatives]) => {
             const inferredState = item.canonical_cost_item_id
               ? "LINKED"
               : (item.offer_type || "LIVE") === "LIVE" &&
@@ -612,7 +644,7 @@ export function CostSelector({
                   <small>
                     Son görüldü: {date(item.checked_at || item.last_seen_at)}
                   </small>
-                  {item.linked_unit_desi != null && (
+                  {!alternatives.length && item.linked_unit_desi != null && (
                     <small>
                       Birim desi:{" "}
                       {Number(item.linked_unit_desi) > 0
@@ -633,9 +665,11 @@ export function CostSelector({
                           : "Bu tedarikçi ürünü bu işlem için kullanılamaz.")}
                     </small>
                   )}
-                  {linked && item.linked_cost_item_name && (
-                    <small>Canonical: {item.linked_cost_item_name}</small>
-                  )}
+                  {linked &&
+                    !alternatives.length &&
+                    item.linked_cost_item_name && (
+                      <small>Canonical: {item.linked_cost_item_name}</small>
+                    )}
                 </div>
                 <div className="cost-offer-actions">
                   {url && (
@@ -643,19 +677,34 @@ export function CostSelector({
                       <ExternalLink size={16} /> Kaynağı aç
                     </a>
                   )}
-                  <Button
-                    variant={item.is_selected ? "secondary" : "primary"}
-                    disabled={blocked || (canCreate && createPreviewBusy)}
-                    onClick={() =>
-                      canCreate ? onCreateFromOffer?.(item) : onSelect(item)
-                    }
-                  >
-                    {canCreate
-                      ? createPreviewBusy
-                        ? "Önizleme hazırlanıyor"
-                        : "Yeni maliyet kalemi oluştur ve seç"
-                      : "Seç"}
-                  </Button>
+                  {alternatives.length ? (
+                    <div role="group" aria-label="Bağlı maliyet kalemleri">
+                      {[item, ...alternatives].map((choice) => (
+                        <Button
+                          key={choice.canonical_cost_item_id}
+                          variant="secondary"
+                          onClick={() => onSelect(choice)}
+                        >
+                          Seç: {choice.linked_cost_item_name} ·{" "}
+                          {choice.canonical_item_code}
+                        </Button>
+                      ))}
+                    </div>
+                  ) : (
+                    <Button
+                      variant={item.is_selected ? "secondary" : "primary"}
+                      disabled={blocked || (canCreate && createPreviewBusy)}
+                      onClick={() =>
+                        canCreate ? onCreateFromOffer?.(item) : onSelect(item)
+                      }
+                    >
+                      {canCreate
+                        ? createPreviewBusy
+                          ? "Önizleme hazırlanıyor"
+                          : "Yeni maliyet kalemi oluştur ve seç"
+                        : "Seç"}
+                    </Button>
+                  )}
                 </div>
               </article>
             );
@@ -667,7 +716,10 @@ export function CostSelector({
           page={result.page || page}
           total={result.total || 0}
           limit={result.limit || 20}
-          onChange={setPage}
+          onChange={(nextPage) => {
+            resetResults();
+            setPage(nextPage);
+          }}
         />
       )}
     </div>

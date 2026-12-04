@@ -121,51 +121,54 @@ describe("Products maliyet yönetimi", () => {
     expect(screen.queryByText("Komisyon (%19)")).not.toBeInTheDocument();
   });
 
-  test("product drawer shared CostSelector kullanır", async () => {
-    get.mockImplementation(async (path) => {
-      if (path.includes("/context"))
-        return {
-          data: {
-            costItem: { id: 1, item_name: "Maliyet", unit_cost: 50 },
-            mappings: [],
-            supplierOffers: [],
-            hardDeleteEligibility: { eligible: false },
-          },
-        };
-      return { data: { items: [], total: 0, page: 1, limit: 20 } };
-    });
-    render(
-      <CostBreakdown
-        marketplace="TRENDYOL"
-        notify={vi.fn()}
-        onChanged={vi.fn()}
-        data={{
-          product: {
-            barcode: "ABC",
-            calculated_product_cost: 50,
-            calculated_shipping_cost: 20,
-            packaging_cost: 2,
-            service_fee: 5,
-            target_profit: 40,
-            commission_rate: 20,
-            min_price: 146,
-          },
-          mappings: [
-            {
-              id: 3,
-              cost_item_id: 1,
-              item_name: "Maliyet",
-              cost_item_code: "COST",
-              unit_cost: 50,
-              quantity: 1,
-              line_cost: 50,
+  test.each(["TRENDYOL", "HEPSIBURADA"])(
+    "%s product drawer shared CostSelector kullanır",
+    async (marketplace) => {
+      get.mockImplementation(async (path) => {
+        if (path.includes("/context"))
+          return {
+            data: {
+              costItem: { id: 1, item_name: "Maliyet", unit_cost: 50 },
+              mappings: [],
+              supplierOffers: [],
+              hardDeleteEligibility: { eligible: false },
             },
-          ],
-        }}
-      />,
-    );
-    expect(await screen.findByTestId("shared-cost-selector")).toBeVisible();
-  });
+          };
+        return { data: { items: [], total: 0, page: 1, limit: 20 } };
+      });
+      render(
+        <CostBreakdown
+          marketplace={marketplace}
+          notify={vi.fn()}
+          onChanged={vi.fn()}
+          data={{
+            product: {
+              barcode: "ABC",
+              calculated_product_cost: 50,
+              calculated_shipping_cost: 20,
+              packaging_cost: 2,
+              service_fee: 5,
+              target_profit: 40,
+              commission_rate: 20,
+              min_price: 146,
+            },
+            mappings: [
+              {
+                id: 3,
+                cost_item_id: 1,
+                item_name: "Maliyet",
+                cost_item_code: "COST",
+                unit_cost: 50,
+                quantity: 1,
+                line_cost: 50,
+              },
+            ],
+          }}
+        />,
+      );
+      expect(await screen.findByTestId("shared-cost-selector")).toBeVisible();
+    },
+  );
 
   test("Products satırından drawer açılır; kullanıcı ikinci bileşen ekleyip mevcut bileşeni kaldırmayı önizler", async () => {
     const product = {

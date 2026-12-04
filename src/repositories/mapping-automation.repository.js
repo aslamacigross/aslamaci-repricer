@@ -578,6 +578,7 @@ class MappingAutomationRepository {
     availability,
     physicalSupplierCode,
     freshness,
+    view,
     page = 1,
     limit = 50,
   } = {}) {
@@ -610,8 +611,7 @@ class MappingAutomationRepository {
       where.push(
         "COALESCE(f.checked_at,f.last_seen_at)<NOW()-INTERVAL '30 days'",
       );
-    if (freshness === "UNKNOWN")
-      where.push("f.checked_at IS NULL");
+    if (freshness === "UNKNOWN") where.push("f.checked_at IS NULL");
     const safeLimit = Math.min(Math.max(Number(limit) || 50, 1), 200);
     const safePage = Math.max(Number(page) || 1, 1);
     const count = await this.db.query(
@@ -619,6 +619,15 @@ class MappingAutomationRepository {
       params,
     );
     params.push(safeLimit, (safePage - 1) * safeLimit);
+    // The selector renders one card per offer and keeps its legacy link choices.
+    // Page the offers before the one-to-many join so those choices stay together.
+    const selector = view === "selector";
+    const filter = `WHERE ${where.join(" AND ")}`;
+    const order = "ORDER BY f.last_seen_at DESC,f.product_name,f.id";
+    const pagination = `LIMIT $${params.length - 1} OFFSET $${params.length}`;
+    const offerSource = selector
+      ? `(SELECT f.* FROM file_market_items f ${filter} ${order} ${pagination})`
+      : "file_market_items";
     const items = await this.db.query(
       `SELECT f.*,l.id AS legacy_link_id,l.cost_item_code,
               l.confidence AS link_confidence,
@@ -634,15 +643,13 @@ class MappingAutomationRepository {
                 WHERE relation.supplier_offer_id=f.id
               ) AS has_supplier_relation,
               CASE WHEN f.last_seen_at<NOW()-INTERVAL '30 days' THEN TRUE ELSE FALSE END AS stale
-       FROM file_market_items f
+       FROM ${offerSource} f
        LEFT JOIN cost_item_file_links l ON l.file_market_item_id=f.id AND l.status='APPROVED'
        LEFT JOIN cost_items ci ON ci.item_code=l.cost_item_code
        LEFT JOIN cost_item_supplier_offers canonical
          ON canonical.supplier_offer_id=f.id AND canonical.status='APPROVED'
        LEFT JOIN cost_items canonical_item ON canonical_item.id=canonical.cost_item_id
-       WHERE ${where.join(" AND ")}
-       ORDER BY f.last_seen_at DESC,f.product_name
-       LIMIT $${params.length - 1} OFFSET $${params.length}`,
+       ${selector ? `${order},l.id` : `${filter} ${order} ${pagination}`}`,
       params,
     );
     return {
