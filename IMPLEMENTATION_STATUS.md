@@ -4,12 +4,15 @@ Son güncelleme: 2026-12-04 (Europe/Istanbul)
 
 ## ERP 3.0 Release Train — 4 Aralık 2026
 
-Canonical `d1e30d13c21f4e8504601b99fcf909b23fd55295`, Railway `preview-v2`.
+Canlı canonical, Railway `preview-v2` ve GitHub `release/preview-v2-r1`.
+Exact SHA `6fac7f815c1baae9cd3739d12ddb00bd10cea6c3`, Railway deployment
+`53393829-77fa-4a9f-8a6c-d42d30f53c37`. Ayrı Railway `production` ortamı
+`release/production` ve `d1e30d13c21f4e8504601b99fcf909b23fd55295` üzerinde.
 Canlı yayınlar aşağıdaki sırayla ilerler. Lokal hazırlık bağımsız yürüyebilir.
 
 | Sıra | Tamamlanma kriteri | Kod | Test | Canlı | Bağımlılık / bloker | Sonraki aksiyon |
 | --- | --- | --- | --- | --- | --- | --- |
-| R1 Gate + File Market | İlk geçiş mutabakatı, kapalı gate ve selector kabulü, otomasyonların geri yüklenmesi | İki özgün commit izole adayda | Birleşik regresyon ve izole ilk geçiş provası | Bekliyor | Taze şifreli yedek, ayrı operasyon onayı ve canlı drain kanıtı | [Onaylı ilk geçiş penceresi](docs/price-dispatch-drain.md) |
+| R1 Gate + File Market | İlk geçiş mutabakatı, kapalı gate ve selector kabulü, otomasyonların geri yüklenmesi | Exact `6fac7f8` | Birleşik regresyon ve canlı kabul geçti | **LIVE ACCEPTED** | AES-256 yedek, HTTP 503 gate kanıtı, geçici bariyerler kaldırıldı, TY/HB doğal akış doğrulandı, ledger 042/44 | [Sonraki yayınlarda kalıcı gate](docs/price-dispatch-drain.md) |
 | R2 Single Migrator + HB 044 | Tek migration aktörü, canlı ledger ve uyumluluk kanıtı | Migrator lokal `8d5edcd`, 044 aday `ed1c3d3` | Ayrı testler var, birleşik kabul açık | Bekliyor | R1 ve eski worker’ın migration dışında tutulması | Migrator’ı önce doğrula, sonra 044 için ayrı migration kapısı |
 | R3 HB ekonomi | Merchant/SKU kanıtı ve nakit katkının izlenebilirliği, kontrollü aktivasyon | Kanıt otomasyonu ve aktivasyon açık | Girdi ve kapalı varsayılan regresyonları var, canlı kabul açık | Kapalı | R2, güvenilir komisyon KDV, kampanya, kargo, maliyet ve kimlik kanıtı | İzole otomatik kanıt ve kapsamlı kabul, sonra sınırlı aktivasyon |
 | R4 Fiyat uyumu / 429 / recovery | Güncel fiyatla güvenli tekrar değerlendirme, kontrollü HB kapasitesi ve makbuz mutabakatı | Drift kısmi `1587218`, recovery taslak `3965f8c`, 429 paketi açık | Ayrı kanıtlar var, birleşik yarış ve receipt kabulü açık | Bekliyor | R1–R3 ve provider kapasite/sonuç kanıtı | SKU bazlı drift, upload takibi ve belirsiz sonuçların güvenli incelemesi |
