@@ -1,10 +1,18 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const { readdirSync } = require("node:fs");
+const { join } = require("node:path");
 const { setTimeout: delay } = require("node:timers/promises");
 const { migrate } = require("../../src/db/migrate");
 const { createDisposablePostgres } = require("../helpers/disposable-postgres");
 
 const enabled = Boolean(process.env.ASLAMACI_DISPOSABLE_PG_ROOT);
+const expectedVersions = readdirSync(
+  join(__dirname, "../../src/db/migrations"),
+)
+  .filter((file) => file.endsWith(".up.sql"))
+  .map((file) => file.slice(0, -".up.sql".length))
+  .sort();
 const lockRows = async (db) =>
   (
     await db.query(`SELECT pid,granted FROM pg_locks
@@ -53,21 +61,21 @@ test(
       ["fulfilled", "fulfilled"],
     );
     const versions = await ledger(db);
-    assert.equal(versions.length, 42);
-    assert.equal(versions.at(-1), "042_safe_cost_operations");
+    assert.deepEqual(versions, expectedVersions);
+    assert.equal(versions.some((version) => version.startsWith("043")), false);
     assert.deepEqual(await lockRows(db), []);
     await db.query(`INSERT INTO schema_migrations(version) VALUES
     ('033_hepsiburada_listing_identifiers'),('034_repricer_campaign_adjustments')`);
     const before = await ledger(db);
     await migrate("up", db);
-    assert.equal(before.length, 44);
+    assert.equal(before.length, expectedVersions.length + 2);
     assert.deepEqual(await ledger(db), before);
     assert.equal(
       (
         await db.query(`SELECT count(*)::int AS count
     FROM information_schema.columns WHERE table_name='products' AND column_name='hb_cash_economics'`)
       ).rows[0].count,
-      0,
+      Number(expectedVersions.includes("044_hb_cash_economy")),
     );
   },
 );
@@ -101,7 +109,7 @@ test(
       blocker.release();
     }
     await migrate("up", db);
-    assert.equal((await ledger(db)).length, 42);
+    assert.deepEqual(await ledger(db), expectedVersions);
     assert.deepEqual(await lockRows(db), []);
   },
 );
@@ -134,7 +142,7 @@ test(
     );
     assert.deepEqual(await lockRows(db), []);
     await migrate("up", db);
-    assert.equal((await ledger(db)).length, 42);
+    assert.deepEqual(await ledger(db), expectedVersions);
   },
 );
 
@@ -221,6 +229,6 @@ test(
       null,
     );
     await migrate("up", db);
-    assert.equal((await ledger(db)).length, 42);
+    assert.deepEqual(await ledger(db), expectedVersions);
   },
 );

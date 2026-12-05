@@ -12,8 +12,8 @@ test("PostgreSQL migrationlari up, idempotency, down ve yeniden up calisir", asy
     const initial = await db.query(
       "SELECT version FROM schema_migrations ORDER BY version",
     );
-    assert.equal(initial.rowCount, 42);
-    assert.equal(initial.rows.at(-1).version, "042_safe_cost_operations");
+    assert.equal(initial.rowCount, 43);
+    assert.equal(initial.rows.at(-1).version, "044_hb_cash_economy");
 
     const columnsAfterUp = await db.query(`
       SELECT column_name
@@ -94,9 +94,11 @@ test("PostgreSQL migrationlari up, idempotency, down ve yeniden up calisir", asy
     `);
     assert.equal(canonicalTablesAfterUp.rowCount, 5);
 
+    // 044 is intentionally forward-only. Historical DOWN regression below
+    // still checks 042..034 while the additive cash column/ledger stay intact.
     await migrate("down", db);
     const afterSafeOperationsDown = await db.query(
-      "SELECT version FROM schema_migrations ORDER BY version",
+      "SELECT version FROM schema_migrations WHERE version < '044' ORDER BY version",
     );
     assert.equal(
       afterSafeOperationsDown.rows.at(-1).version,
@@ -105,7 +107,7 @@ test("PostgreSQL migrationlari up, idempotency, down ve yeniden up calisir", asy
 
     await migrate("down", db);
     const afterAliasFoundationDown = await db.query(
-      "SELECT version FROM schema_migrations ORDER BY version",
+      "SELECT version FROM schema_migrations WHERE version < '044' ORDER BY version",
     );
     assert.equal(
       afterAliasFoundationDown.rows.at(-1).version,
@@ -114,7 +116,7 @@ test("PostgreSQL migrationlari up, idempotency, down ve yeniden up calisir", asy
 
     await migrate("down", db);
     const afterCanonicalOffersDown = await db.query(
-      "SELECT version FROM schema_migrations ORDER BY version",
+      "SELECT version FROM schema_migrations WHERE version < '044' ORDER BY version",
     );
     assert.equal(
       afterCanonicalOffersDown.rows.at(-1).version,
@@ -123,7 +125,7 @@ test("PostgreSQL migrationlari up, idempotency, down ve yeniden up calisir", asy
 
     await migrate("down", db);
     const afterHbLiveRepricerDown = await db.query(
-      "SELECT version FROM schema_migrations ORDER BY version",
+      "SELECT version FROM schema_migrations WHERE version < '044' ORDER BY version",
     );
     assert.equal(afterHbLiveRepricerDown.rowCount, 38);
     assert.equal(
@@ -133,7 +135,7 @@ test("PostgreSQL migrationlari up, idempotency, down ve yeniden up calisir", asy
 
     await migrate("down", db);
     const afterSellerPortalMetadataDown = await db.query(
-      "SELECT version FROM schema_migrations ORDER BY version",
+      "SELECT version FROM schema_migrations WHERE version < '044' ORDER BY version",
     );
     assert.equal(afterSellerPortalMetadataDown.rowCount, 37);
     assert.equal(
@@ -153,7 +155,7 @@ test("PostgreSQL migrationlari up, idempotency, down ve yeniden up calisir", asy
 
     await migrate("down", db);
     const afterBuyboxCollectorDown = await db.query(
-      "SELECT version FROM schema_migrations ORDER BY version",
+      "SELECT version FROM schema_migrations WHERE version < '044' ORDER BY version",
     );
     assert.equal(afterBuyboxCollectorDown.rowCount, 36);
     assert.equal(
@@ -167,7 +169,7 @@ test("PostgreSQL migrationlari up, idempotency, down ve yeniden up calisir", asy
 
     await migrate("down", db);
     const afterBizimTierDown = await db.query(
-      "SELECT version FROM schema_migrations ORDER BY version",
+      "SELECT version FROM schema_migrations WHERE version < '044' ORDER BY version",
     );
     assert.equal(afterBizimTierDown.rowCount, 35);
     assert.equal(
@@ -181,7 +183,7 @@ test("PostgreSQL migrationlari up, idempotency, down ve yeniden up calisir", asy
 
     await migrate("down", db);
     const afterRossmannDown = await db.query(
-      "SELECT version FROM schema_migrations ORDER BY version",
+      "SELECT version FROM schema_migrations WHERE version < '044' ORDER BY version",
     );
     assert.equal(afterRossmannDown.rowCount, 34);
     assert.equal(
@@ -195,7 +197,7 @@ test("PostgreSQL migrationlari up, idempotency, down ve yeniden up calisir", asy
 
     await migrate("down", db);
     const afterDown = await db.query(
-      "SELECT version FROM schema_migrations ORDER BY version",
+      "SELECT version FROM schema_migrations WHERE version < '044' ORDER BY version",
     );
     assert.equal(afterDown.rowCount, 33);
     assert.equal(
@@ -215,11 +217,8 @@ test("PostgreSQL migrationlari up, idempotency, down ve yeniden up calisir", asy
     const afterRoundTrip = await db.query(
       "SELECT version FROM schema_migrations ORDER BY version",
     );
-    assert.equal(afterRoundTrip.rowCount, 42);
-    assert.equal(
-      afterRoundTrip.rows.at(-1).version,
-      "042_safe_cost_operations",
-    );
+    assert.equal(afterRoundTrip.rowCount, 43);
+    assert.equal(afterRoundTrip.rows.at(-1).version, "044_hb_cash_economy");
     const tariffRowsAfterRoundTrip = await db.query(`
       SELECT
         (SELECT COUNT(*)::int FROM shipping_costs WHERE marketplace='TRENDYOL') AS rates,
@@ -299,13 +298,19 @@ test("026 production-shaped state HB deploy migrations ile Trendyol datasini kor
   const db = await createPglitePool();
   try {
     await migrate("up", db);
-    while (
-      (
+    // Build a historical fixture without trying to downgrade forward-only044.
+    // A bound makes future additive migrations fail visibly instead of looping.
+    for (let step = 0; ; step++) {
+      const version = (
         await db.query(
-          "SELECT version FROM schema_migrations ORDER BY version DESC LIMIT 1",
+          "SELECT version FROM schema_migrations WHERE version < '044' ORDER BY version DESC LIMIT 1",
         )
-      ).rows[0].version !== "026_ai_content_and_listing_health"
-    ) {
+      ).rows[0]?.version;
+      if (version === "026_ai_content_and_listing_health") break;
+      assert.ok(
+        step < 43,
+        "Historical fixture migration loop made no progress",
+      );
       await migrate("down", db);
     }
 
