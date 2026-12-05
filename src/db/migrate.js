@@ -4,8 +4,59 @@ const { pool } = require("../config/database");
 
 const directory = path.join(__dirname, "migrations");
 
+// Reserved for the migration runner in this database. CLI, startup and DOWN
+// all take the same session lock before even checking the ledger.
+const MIGRATION_LOCK = "21031, 1";
+
 async function migrate(direction = "up", database = pool, options = {}) {
-  await database.query(`
+  const client = await database.connect();
+  const useLock = options.compatibility !== "pg-mem";
+  let locked = false;
+  let reusable = false;
+  let connectionError;
+  // pg emits idle errors on a checked-out client between queries. Keep those
+  // errors in the migration lifecycle instead of crashing the process.
+  const onClientError = (error) => {
+    connectionError = error;
+  };
+  client.on?.("error", onClientError);
+  try {
+    if (useLock) {
+      // Bound the server-side wait without changing the pooled session's default.
+      await client.query("BEGIN");
+      await client.query("SET LOCAL lock_timeout = '30s'");
+      await client.query(`SELECT pg_advisory_lock(${MIGRATION_LOCK})`);
+      await client.query("COMMIT");
+      locked = true;
+    }
+    await migrateLocked(direction, client, options);
+    if (connectionError) throw connectionError;
+    reusable = true;
+  } finally {
+    try {
+      if (locked) {
+        const result = await client.query(
+          `SELECT pg_advisory_unlock(${MIGRATION_LOCK}) AS unlocked`,
+        );
+        if (result.rows[0]?.unlocked !== true)
+          throw new Error("Migration session did not own the advisory lock");
+      }
+    } catch (error) {
+      // Preserve the original failure if one is already propagating.
+      const migrationSucceeded = reusable;
+      reusable = false;
+      if (migrationSucceeded) throw error;
+    } finally {
+      // Destroy sessions after errors, including uncertain acquisition or unlock.
+      // An idle cached connection must never retain a migration lock.
+      client.removeListener?.("error", onClientError);
+      client.release(!reusable || Boolean(connectionError));
+    }
+  }
+}
+
+async function migrateLocked(direction, client, options) {
+  await client.query(`
     CREATE TABLE IF NOT EXISTS schema_migrations (
       version TEXT PRIMARY KEY,
       applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -20,13 +71,12 @@ async function migrate(direction = "up", database = pool, options = {}) {
 
   for (const file of files) {
     const version = file.split(".")[0];
-    const applied = await database.query(
+    const applied = await client.query(
       "SELECT 1 FROM schema_migrations WHERE version = $1",
       [version],
     );
     if (direction === "up" ? applied.rowCount : !applied.rowCount) continue;
 
-    const client = await database.connect();
     try {
       await client.query("BEGIN");
       let sql = fs.readFileSync(path.join(directory, file), "utf8");
@@ -81,11 +131,13 @@ DELETE FROM shipping_costs WHERE marketplace='TRENDYOL';`,
       await client.query("COMMIT");
       if (direction === "down") break;
     } catch (error) {
-      await client.query("ROLLBACK");
+      try {
+        await client.query("ROLLBACK");
+      } catch {
+        // A lost session rolls back server-side and is discarded by migrate().
+      }
       error.message = `Migration ${file} failed: ${error.message}`;
       throw error;
-    } finally {
-      client.release();
     }
   }
 }
