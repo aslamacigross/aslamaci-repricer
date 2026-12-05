@@ -1,6 +1,6 @@
 # Implementation Status
 
-Son güncelleme: 2026-12-04 (Europe/Istanbul)
+Son güncelleme: 2026-12-06 (Europe/Istanbul)
 
 ## ERP 3.0 Release Train — 4 Aralık 2026
 
@@ -13,7 +13,8 @@ Canlı yayınlar aşağıdaki sırayla ilerler. Lokal hazırlık bağımsız yü
 | Sıra | Tamamlanma kriteri | Kod | Test | Canlı | Bağımlılık / bloker | Sonraki aksiyon |
 | --- | --- | --- | --- | --- | --- | --- |
 | R1 Gate + File Market | İlk geçiş mutabakatı, kapalı gate ve selector kabulü, otomasyonların geri yüklenmesi | Exact `6fac7f8` | Birleşik regresyon ve canlı kabul geçti | **LIVE ACCEPTED** | AES-256 yedek, HTTP 503 gate kanıtı, geçici bariyerler kaldırıldı, TY/HB doğal akış doğrulandı, ledger 042/44 | [Sonraki yayınlarda kalıcı gate](docs/price-dispatch-drain.md) |
-| R2 Single Migrator + HB 044 | Tek migration aktörü, canlı ledger ve uyumluluk kanıtı | Migrator lokal `8d5edcd`, 044 aday `ed1c3d3` | Ayrı testler var, birleşik kabul açık | Bekliyor | R1 ve eski worker’ın migration dışında tutulması | Migrator’ı önce doğrula, sonra 044 için ayrı migration kapısı |
+| R2A Single Migrator | Tek migration aktörü, R1 runtime uyumluluğu, 042/44 | Birleşik aday hazır | Gerçek PG 239, backend 1019, frontend 101, lint/build geçti | Onay bekliyor | Yayın anında pending sıfır, kalıcı gate ile drain ve taze şifreli yedek | Exact preview-v2 pinli R2A yayını için ayrı onay |
+| R2B HB 044 | Tek aktörle kontrollü 044/45, nullable şema, CASH OFF | Korunan kaynak `ed1c3d3` | Birleşik aday hazırlığı | Bekliyor | R2A canlı kabulü, eski R1 worker yokluğu ve ayrı migration onayı | 044 yerel entegrasyonunu doğrula |
 | R3 HB ekonomi | Merchant/SKU kanıtı ve nakit katkının izlenebilirliği, kontrollü aktivasyon | Kanıt otomasyonu ve aktivasyon açık | Girdi ve kapalı varsayılan regresyonları var, canlı kabul açık | Kapalı | R2, güvenilir komisyon KDV, kampanya, kargo, maliyet ve kimlik kanıtı | İzole otomatik kanıt ve kapsamlı kabul, sonra sınırlı aktivasyon |
 | R4 Fiyat uyumu / 429 / recovery | Güncel fiyatla güvenli tekrar değerlendirme, kontrollü HB kapasitesi ve makbuz mutabakatı | Drift kısmi `1587218`, recovery taslak `3965f8c`, 429 paketi açık | Ayrı kanıtlar var, birleşik yarış ve receipt kabulü açık | Bekliyor | R1–R3 ve provider kapasite/sonuç kanıtı | SKU bazlı drift, upload takibi ve belirsiz sonuçların güvenli incelemesi |
 | R5 Gratis / Finance / Rossmann / Repricer V3 | Üyelik ve stok dışı eşleştirme, finans kohortu, izinli Rossmann veri erişimi ve V3 kabulü | Bağımsız kapanış işleri açık | Birleşik kabul açık | Bekliyor | Dış veri erişimi ve R4 güvenlikleri | Yalnız doğrulanabilir işleri kapat, erişim istisnasını ayrı onaya sun |
