@@ -1469,6 +1469,36 @@ describe("Hepsiburada API runtime configuration", () => {
     );
   });
 
+  test("price upload 429 keeps only safe provenance and never reads the error body", async () => {
+    const body = "must never be read or persisted";
+    const parsedHeaders = new Headers({
+      "Retry-After": "90",
+      "X-Correlation-Id": "provider-ref-1",
+    });
+    const service = new HepsiburadaService({
+      environment: "production",
+      fetch: async () => ({
+        ok: false,
+        status: 429,
+        headers: parsedHeaders,
+        text: () => assert.fail(body),
+      }),
+    });
+    await assert.rejects(
+      service.getListingUploadStatus("price", "upload-1"),
+      (error) => {
+        assert.equal(error.message, "Hepsiburada HTTP 429");
+        assert.deepEqual(error.uploadProvenance, {
+          endpoint: "price-uploads",
+          status: 429,
+          retryAfterMs: 90000,
+          correlationId: "provider-ref-1",
+        });
+        return true;
+      },
+    );
+  });
+
   test("fiyat preflighti exact HBSKU ile tek read-only Listing filtresi kullanir", async () => {
     const previous = {
       hepsiburadaMerchantId: env.hepsiburadaMerchantId,

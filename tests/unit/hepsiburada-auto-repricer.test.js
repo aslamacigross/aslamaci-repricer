@@ -224,3 +224,28 @@ test("uncertain submission with provider 429 stops the remaining worker queue", 
   assert.equal(writes, 0);
   assert.equal(result.metadata.rateLimited, true);
 });
+
+test("HB capacity deferral preserves approval and leaves remaining actions for a later run", async () => {
+  const f = fixture({
+    actions: [1, 2].map((id) => ({
+      id,
+      marketplace: "HEPSIBURADA",
+      barcode: `HB${id}`,
+      status: "APPROVED",
+    })),
+  });
+  f.service.hepsiburadaActionService.apply = async (id) => {
+    f.applied.push(id);
+    throw Object.assign(new Error("capacity"), {
+      code: "HB_UPLOAD_CAPACITY_DEFERRED",
+      status: 429,
+      retryAfterMs: 30000,
+    });
+  };
+  f.service.actions.updateStatus = () => assert.fail("must preserve approval");
+  const result = await f.service.run();
+  assert.deepEqual(f.applied, [1]);
+  assert.equal(result.failed, 0);
+  assert.equal(result.metadata.capacityDeferred, true);
+  assert.equal(result.metadata.retryAfterMs, 30000);
+});

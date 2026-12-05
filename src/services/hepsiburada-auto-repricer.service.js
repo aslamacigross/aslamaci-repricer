@@ -46,15 +46,19 @@ class HepsiburadaAutoRepricerService {
         metadata: { overlapSkipped: true },
       };
     const cooldownRemainingMs = Math.max(this.rateLimitedUntil - this.now(), 0);
-    if (cooldownRemainingMs > 0)
-      return {
-        processed: 0,
-        successful: 0,
-        failed: 0,
-        metadata: { rateLimitCooldown: true, cooldownRemainingMs },
-      };
     this.running = true;
     try {
+      if (cooldownRemainingMs > 0)
+        return {
+          processed: 0,
+          successful: 0,
+          failed: 0,
+          metadata: {
+            rateLimitCooldown: true,
+            cooldownRemainingMs,
+            verification: await this.hepsiburadaLearning.verifyPendingActions(),
+          },
+        };
       return await this.runOnce();
     } finally {
       this.running = false;
@@ -109,6 +113,7 @@ class HepsiburadaAutoRepricerService {
     let attempted = 0;
     let pacingWaitMs = 0;
     let rateLimited = false;
+    let capacityDeferred = false;
     let priceDispatchPaused = false;
     let retryAfterMs = null;
     const itemErrors = [];
@@ -134,6 +139,11 @@ class HepsiburadaAutoRepricerService {
       } catch (error) {
         if (error.code === "PRICE_DISPATCH_PAUSED") {
           priceDispatchPaused = true;
+          break;
+        }
+        if (error.code === "HB_UPLOAD_CAPACITY_DEFERRED") {
+          capacityDeferred = true;
+          retryAfterMs = error.retryAfterMs ?? null;
           break;
         }
         if (["PRICE_MISMATCH", "MARKET_PRICE_MISMATCH"].includes(error.code)) {
@@ -181,6 +191,7 @@ class HepsiburadaAutoRepricerService {
         submissionIntervalMs: this.submissionIntervalMs,
         overlapSkipped: false,
         rateLimited,
+        capacityDeferred,
         priceDispatchPaused,
         retryAfterMs,
         stale,

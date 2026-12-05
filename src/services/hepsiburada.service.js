@@ -972,7 +972,17 @@ class HepsiburadaService {
     };
   }
 
-  async request(url, options = {}) {
+  priceUploadMerchantScope() {
+    const configuredMerchant = merchantId(env.hepsiburadaMerchantId);
+    return this.environment === "production" && configuredMerchant
+      ? `production:${configuredMerchant}`
+      : null;
+  }
+
+  async request(
+    url,
+    { priceUpload = false, captureUpload = false, ...options } = {},
+  ) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.timeoutMs);
     try {
@@ -981,25 +991,52 @@ class HepsiburadaService {
         headers: { ...this.headers(), ...(options.headers || {}) },
         signal: controller.signal,
       });
-      const body = await response.text();
+      const retryAfterMs = parseRetryAfterMs(
+        response.headers?.get?.("retry-after"),
+      );
+      const correlationId = response.headers?.get?.("x-correlation-id");
+      const provenance = priceUpload
+        ? {
+            endpoint: "price-uploads",
+            status: response.status ?? null,
+            retryAfterMs,
+            correlationId: /^[a-zA-Z0-9._:-]{1,128}$/.test(correlationId || "")
+              ? correlationId
+              : null,
+          }
+        : undefined;
       if (!response.ok) {
+        const details = priceUpload
+          ? ""
+          : `: ${(await response.text()).slice(0, 500)}`;
+        if (priceUpload) await response.body?.cancel().catch(() => {});
         const safeHint =
           response.status === 401 && this.environment === "production"
             ? " Hepsiburada development/SIT bilgileri kullaniliyorsa Railway'de HEPSIBURADA_ENV=sit ayarlayin."
             : "";
         const error = new Error(
-          `Hepsiburada HTTP ${response.status}: ${body.slice(0, 500)}${safeHint}`,
+          `Hepsiburada HTTP ${response.status}${details}${safeHint}`,
         );
         error.status = response.status;
+        if (provenance) error.uploadProvenance = provenance;
         if (response.status === 429) {
           error.code = "HTTP_429";
-          error.retryAfterMs = parseRetryAfterMs(
-            response.headers?.get?.("retry-after"),
-          );
+          error.retryAfterMs = retryAfterMs;
         }
         throw error;
       }
-      return body ? JSON.parse(body) : {};
+      let payload;
+      try {
+        const body = await response.text();
+        payload = body ? JSON.parse(body) : {};
+      } catch (error) {
+        if (!priceUpload) throw error;
+        const invalid = new Error("HB fiyat yükleme yanıtı okunamadı");
+        invalid.code = "HB_UPLOAD_RESPONSE_INVALID";
+        invalid.uploadProvenance = provenance;
+        throw invalid;
+      }
+      return captureUpload ? { payload, provenance } : payload;
     } finally {
       clearTimeout(timer);
     }
@@ -1575,7 +1612,7 @@ class HepsiburadaService {
     }
   }
 
-  async postListingUpload(kind, rows, dispatchPermit) {
+  async postListingUpload(kind, rows, dispatchPermit, captureUpload = false) {
     if (this.environment === "production") {
       if (kind === "price") {
         this.assertLivePriceUpdateAllowed();
@@ -1597,7 +1634,12 @@ class HepsiburadaService {
       `${this.listingBaseUrl}/listings/merchantid/${encodeURIComponent(
         env.hepsiburadaMerchantId,
       )}/${path}`,
-      { method: "POST", body: JSON.stringify(rows) },
+      {
+        method: "POST",
+        body: JSON.stringify(rows),
+        priceUpload: kind === "price",
+        captureUpload,
+      },
     );
   }
 
@@ -1612,6 +1654,7 @@ class HepsiburadaService {
       `${this.listingBaseUrl}/listings/merchantid/${encodeURIComponent(
         env.hepsiburadaMerchantId,
       )}/${path}/id/${encodeURIComponent(String(id))}`,
+      { priceUpload: kind === "price" },
     );
   }
 
@@ -1633,7 +1676,7 @@ class HepsiburadaService {
       error.code = "HEPSIBURADA_PRICE_UPDATE_INVALID";
       throw error;
     }
-    const response = await this.postListingUpload(
+    const { payload, provenance } = await this.postListingUpload(
       "price",
       [
         {
@@ -1643,17 +1686,23 @@ class HepsiburadaService {
         },
       ],
       dispatchPermit,
+      true,
     );
-    const uploadId = responseId(response);
+    const uploadId = responseId(payload);
     if (!uploadId) {
       const error = new Error(
         "Hepsiburada fiyat yükleme isteği takip numarası döndürmedi",
       );
       error.status = 502;
       error.code = "MARKET_BATCH_ID_MISSING";
+      error.uploadProvenance = provenance;
       throw error;
     }
-    return { uploadId: String(uploadId), response };
+    return {
+      uploadId: String(uploadId),
+      response: { id: String(uploadId) },
+      provenance,
+    };
   }
 
   async readListingForPrice({ merchantSku, hbSku }) {
