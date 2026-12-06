@@ -9,3 +9,8 @@ healthcheckPath = "/health"
 healthcheckTimeout = 120
 restartPolicyType = "ON_FAILURE"
 restartPolicyMaxRetries = 3
+
+[environments."preview-v2".deploy]
+preDeployCommand = ["node src/db/migrate.js r2b-predeploy"]
+preDeployTimeoutSeconds = 120
+startCommand = "node src/db/migrate.js r2b-verify && exec env SKIP_MIGRATIONS=true node index.js"

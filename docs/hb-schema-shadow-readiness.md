@@ -35,26 +35,38 @@ kontrolü zorunludur.
 Canlı tablo boyutu/uzun transaction ve kilit kuyruğu bu fazda yeniden ölçülmedi;
 yayın anında salt okunur `pg_total_relation_size`, `pg_stat_activity`, `pg_locks`
 envanteri gerekir. Büyük tabloyu metadata-only işlemi diye risksiz ilan etmeyin.
-Runner global migration ownership/advisory lock sağlamaz. Aynı anda iki startup
-migrator çalıştırmayın: ADD IF NOT EXISTS ledger unique yarışını çözmez.
+R2A ve R2B aynı PostgreSQL oturum advisory lock'unu kullanır. R2B pre-deploy
+komutu ledger'ı kilit altında okur. Tek bekleyen sürüm 044 olabilir. 044 daha
+önce commit edilmişse ledger ve nullable JSONB sözleşmesi doğrulanır, DDL
+tekrarlanmaz. Beklenmeyen ledger veya sütun durumu komutu hatayla durdurur.
 
 ## Ayrı onaylı şema yayını için GO / NO-GO
 
-1. Exact SHA, source manifest, temiz worktree, aktif dosya envanteri ve canlı
-   ledger yeniden kontrol edilir.043 aktif değil; beklenmeyen migration varsa STOP.
-2. Geri yüklenebilir PostgreSQL backup/snapshot ve restore prosedürü doğrulanır.
-   Sadece backup alındı demek restore kanıtı değildir.
-3. Release/push/deploy **ve canlı migration** için açık onay alınır. Bu aday
-   deploy edildiğinde startup runner044'ü otomatik uygular; OFF modu migration'ı
-   engellemez. Şema onayı olmadan deploy edilmez.
-4. Tek migration aktörü ve eski/yeni worker geçiş sırası belirlenir. Mevcut
-   geçici yalnız fiyat-job kısıtlama prosedürü ayrı operasyon onayı ister;
-   verification/sipariş/stok/supplier korunur. Kesin drain/fencing garantisi yoktur.
-5. Kilit/statement timeout olursa transaction rollback kanıtı incelenir; kör
-   retry, timeout kaldırma veya eski migrationları yeniden uygulama yapılmaz.
-6. Başarılı işlemden sonra ledger044 tek kayıt, canlı toplam45, sütun JSONB,
-   nullable/defaultNULL, eski satırlardaNULL ve öncesi/sonrası fiyat/mapping/policy
-   sentinel karşılaştırması doğrulanır. CASH OFF/boş kapsam korunur.
+1. Yayın ve 044 için ayrı kullanıcı onayı alınır. Exact SHA, manifest, Railway
+   preview-v2 kaynak pini, private PostgreSQL bağlantısı, staged değişiklikler,
+   tek R2A worker ve etkin `railway.toml` doğrulanır. Adayda yalnız preview-v2
+   için `r2b-predeploy`, 120 sn pre-deploy sınırı ve salt okunur `r2b-verify`
+   başlangıcı bulunmalı. Runtime ON_FAILURE / 3, health ve 60 sn drain korunur.
+2. Kaynak ledger tam liste 042/44, 043 pasif, pending yalnız 044, cash sütunu yok,
+   CASH OFF ve kapsam boş olmalı. Planlanan lock penceresi ve bütün ön koşullar
+   doğrulanınca taze şifreli yedek alınır. Önceki restore kanıtı korunur.
+3. R1 kalıcı gate kapatılır. Ticket, fiyat handler, makbuz ve audit borcu
+   mutabakatı ile quiescence ve products lock durumu tekrar kontrol edilir.
+   Yalnız preview-v2 ref FF-only ilerletilir ve exact ERP pin patch'i uygulanır.
+4. Railway pre-deploy ayrı container'da aynı private DATABASE_URL ile tek
+   migrator çalıştırır. Non-zero çıkış veya 120 sn timeout yayını durdurur.
+   Başarıdan sonra runtime salt okunur ledger/şema doğrulaması yapar ve
+   `SKIP_MIGRATIONS=true` ile başlar. Runtime restart pre-deploy'u çalıştırmaz.
+5. Pre-deploy başarısızsa gate kapalı tutulur. Önce ledger ve sütun incelenir.
+   Kilit hatasında 042/44 ve sütun yokluğu doğrulanır. 044 commit edilmiş ancak
+   runtime başlayamamışsa 044/45 korunur. Otomatik retry veya DOWN uygulanmaz.
+   İleri kurtarma ancak açık onayla yapılır. Aynı exact pre-deploy, tamamlanmış
+   schema/ledger'ı doğrulayarak atlar.
+6. Yeni worker exact SHA, eski worker kaldırılmış, health/readiness, etkin
+   preview deployment ayarları, 044 tek kayıt / 044/45, eski ledger adları,
+   sıfır pending, nullable JSONB ve DEFAULT NULL doğrulanır. Ürün, mapping,
+   maliyet ve reçete sentinel'ları karşılaştırılır. CASH OFF/boş kapsam
+   doğrulandıktan sonra gate açılır ve doğal fiyat akışı kabul edilir.
 
 Eski canonical binary'nin repository sorguları yeni nullable sütunla uyumludur;
 bu şema uyumluluğu eski worker'ın ENFORCE ekonomik sözleşmesini uyguladığını

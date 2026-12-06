@@ -8,6 +8,57 @@ const directory = path.join(__dirname, "migrations");
 // all take the same session lock before even checking the ledger.
 const MIGRATION_LOCK = "21031, 1";
 
+const HB_CASH_VERSION = "044_hb_cash_economy";
+const R2B_LEDGER_EXTRAS = [
+  "033_hepsiburada_listing_identifiers",
+  "034_repricer_campaign_adjustments",
+];
+
+function migrationFiles(direction) {
+  const files = fs
+    .readdirSync(directory)
+    .filter((file) => file.endsWith(`.${direction}.sql`))
+    .sort();
+  return direction === "down" ? files.reverse() : files;
+}
+
+async function verifyR2bLedger(client, files, allowPending) {
+  const active = files.map((file) => file.split(".")[0]);
+  if (!active.includes(HB_CASH_VERSION))
+    throw new Error("R2B migration source is missing HB 044");
+
+  const {
+    rows: [{ versions, cash_column: column }],
+  } = await client.query(`
+    SELECT ARRAY(SELECT version FROM public.schema_migrations) AS versions,
+      (SELECT jsonb_build_object('type', data_type, 'nullable', is_nullable,
+                                'default', column_default)
+       FROM information_schema.columns
+       WHERE table_schema='public' AND table_name='products'
+         AND column_name='hb_cash_economics') AS cash_column
+  `);
+  const pending = active.filter((version) => !versions.includes(version));
+  const extras = versions.filter((version) => !active.includes(version)).sort();
+  const pending044 =
+    allowPending && pending.length === 1 && pending[0] === HB_CASH_VERSION;
+  if (
+    (pending.length && !pending044) ||
+    extras.join(",") !== R2B_LEDGER_EXTRAS.join(",")
+  )
+    throw new Error(
+      `Unexpected R2B ledger. Pending: ${pending.join(", ") || "none"}; extras: ${extras.join(", ") || "none"}`,
+    );
+
+  if (
+    pending044
+      ? column !== null
+      : column?.type !== "jsonb" ||
+        column.nullable !== "YES" ||
+        column.default !== null
+  )
+    throw new Error("Unexpected R2B products.hb_cash_economics column");
+}
+
 async function migrate(direction = "up", database = pool, options = {}) {
   const client = await database.connect();
   const useLock = options.compatibility !== "pg-mem";
@@ -56,18 +107,18 @@ async function migrate(direction = "up", database = pool, options = {}) {
 }
 
 async function migrateLocked(direction, client, options) {
-  await client.query(`
-    CREATE TABLE IF NOT EXISTS schema_migrations (
-      version TEXT PRIMARY KEY,
-      applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-    )
-  `);
-
-  let files = fs
-    .readdirSync(directory)
-    .filter((file) => file.endsWith(`.${direction}.sql`))
-    .sort();
-  if (direction === "down") files = files.reverse();
+  const files = migrationFiles(direction);
+  if (options.r2bPreDeploy) {
+    // This check and the migration run under the same advisory lock.
+    await verifyR2bLedger(client, files, true);
+  } else {
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS schema_migrations (
+        version TEXT PRIMARY KEY,
+        applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `);
+  }
 
   for (const file of files) {
     const version = file.split(".")[0];
@@ -140,10 +191,27 @@ DELETE FROM shipping_costs WHERE marketplace='TRENDYOL';`,
       throw error;
     }
   }
+  if (options.r2bPreDeploy) await verifyR2bLedger(client, files, false);
+}
+
+async function runCli(mode) {
+  if (mode !== "r2b-predeploy" && mode !== "r2b-verify") return migrate(mode);
+  if (
+    process.env.RAILWAY_ENVIRONMENT_NAME !== "preview-v2" ||
+    !process.env.DATABASE_URL
+  )
+    throw new Error(
+      "R2B command requires preview-v2 and an explicit DATABASE_URL",
+    );
+
+  if (mode === "r2b-verify")
+    return verifyR2bLedger(pool, migrationFiles("up"), false);
+  await migrate("up", pool, { r2bPreDeploy: true });
+  console.log("R2B pre-deploy verified: 044/45, no pending migrations");
 }
 
 if (require.main === module) {
-  migrate(process.argv[2] || "up")
+  runCli(process.argv[2] || "up")
     .then(() => pool.end())
     .catch(async (error) => {
       console.error(error.message);
