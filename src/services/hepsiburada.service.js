@@ -1705,7 +1705,7 @@ class HepsiburadaService {
     };
   }
 
-  async readListingForPrice({ merchantSku, hbSku }) {
+  async readListingForPrice({ merchantSku, hbSku, requireExact = false }) {
     const normalizedHbSku = String(hbSku || "").trim();
     const normalizedMerchantSku = String(merchantSku || "").trim();
     const payload = await this.listListingsFiltered({
@@ -1715,6 +1715,19 @@ class HepsiburadaService {
       limit: 10,
     });
     const rows = normalizeRows(payload);
+    if (requireExact) {
+      const matches = rows.filter(
+        (row) =>
+          (row?.merchantSku ?? row?.merchantSKU) === normalizedMerchantSku &&
+          (row?.hbSku ?? row?.hepsiburadaSku) === normalizedHbSku,
+      );
+      if (matches.length > 1 || rows.length >= 10)
+        throw Object.assign(new Error("HB listing identity ambiguous"), {
+          code: "HB_R3A_LISTING_AMBIGUOUS",
+        });
+      return matches[0] ?? null;
+    }
+
     if (normalizedHbSku)
       return (
         rows.find(

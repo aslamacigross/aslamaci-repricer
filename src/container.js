@@ -12,6 +12,9 @@ const { SyncService } = require("./services/sync.service");
 const { ShippingService } = require("./services/shipping.service");
 const { RepricerService } = require("./services/repricer.service");
 const {
+  HepsiburadaEconomicEvidenceService,
+} = require("./services/hepsiburada-economic-evidence.service");
+const {
   HepsiburadaFloorRecoveryService,
 } = require("./services/hepsiburada-floor-recovery.service");
 const { PriceDispatchGate } = require("./services/price-dispatch-gate.service");
@@ -178,6 +181,11 @@ function createContainer(overrides = {}) {
       hepsiburada,
       floor: repricer.hbFloorRecovery,
     });
+  const hbEconomicEvidence = new HepsiburadaEconomicEvidenceService({
+    db,
+    hepsiburada,
+    floor: repricer.hbFloorRecovery,
+  });
   repricer.hbCashEconomy = hbCashEconomy;
   costEngine.hbCashEconomy = hbCashEconomy;
   if (repricer.hbFloorRecovery)
@@ -634,6 +642,7 @@ function createContainer(overrides = {}) {
     actions,
     jobs,
     costEngine,
+    hbEconomicEvidence,
     hbCashEconomy,
     costIntegrity,
     shippingService,

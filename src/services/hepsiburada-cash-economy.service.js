@@ -594,7 +594,9 @@ class HepsiburadaCashEconomyService {
       if (!this.scope(row, policy)) {
         if (row.hb_cash_economics?.applied)
           await queryable.query(
-            "UPDATE products SET hb_cash_economics=NULL WHERE marketplace='HEPSIBURADA' AND barcode=$1",
+            `UPDATE products SET hb_cash_economics=CASE WHEN hb_cash_economics ? 'r3aEvidence'
+             THEN jsonb_build_object('r3aEvidence',hb_cash_economics->'r3aEvidence') ELSE NULL END
+             WHERE marketplace='HEPSIBURADA' AND barcode=$1`,
             [row.barcode],
           );
         continue;
@@ -631,7 +633,9 @@ class HepsiburadaCashEconomyService {
       delete cache.batch;
       try {
         await queryable.query(
-          `UPDATE products SET hb_cash_economics=$2::jsonb,
+          `UPDATE products SET hb_cash_economics=$2::jsonb ||
+          CASE WHEN hb_cash_economics ? 'r3aEvidence'
+            THEN jsonb_build_object('r3aEvidence',hb_cash_economics->'r3aEvidence') ELSE '{}'::jsonb END,
           min_price=CASE WHEN $6 THEN NULL WHEN $3 THEN $4 ELSE min_price END,
           calculated_min_price=CASE WHEN $6 THEN NULL WHEN $3 THEN $4 ELSE calculated_min_price END,
           calculated_net_profit=CASE WHEN $6 THEN NULL WHEN $3 THEN $5 ELSE calculated_net_profit END,
