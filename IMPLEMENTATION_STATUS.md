@@ -5,8 +5,8 @@ Son güncelleme: 2026-12-06 (Europe/Istanbul)
 ## ERP 3.0 Release Train — 6 Aralık 2026
 
 Canlı canonical, Railway `preview-v2` ve GitHub `release/preview-v2-r1`.
-Exact SHA `3a43bd87055610b347571717eb5ce641470e654b`, Railway deployment
-`8771f07d-2881-4254-b0ee-98dc9ce94ff7`. Ayrı Railway `production` ortamı
+Exact SHA `03bda1e0a16cad52370cd51e202d6da1dbf3b61a`, Railway deployment
+`6d70c7b0-2075-4cc9-95e5-e26cde9e2913`. Ayrı Railway `production` ortamı
 `release/production` ve `d1e30d13c21f4e8504601b99fcf909b23fd55295` üzerinde.
 Canlı sıra R1 → R2A → R2B → R4A → R3 → kalan R4 işleri → R5 → R6.
 Lokal hazırlık bağımsız yürüyebilir.
@@ -15,14 +15,15 @@ Lokal hazırlık bağımsız yürüyebilir.
 | --- | --- | --- | --- | --- | --- | --- |
 | R1 Gate + File Market | İlk geçiş mutabakatı, kapalı gate ve selector kabulü, otomasyonların geri yüklenmesi | Exact `6fac7f8` | Birleşik regresyon ve canlı kabul geçti | **LIVE ACCEPTED** | AES-256 yedek, HTTP 503 gate kanıtı, geçici bariyerler kaldırıldı, TY/HB doğal akış doğrulandı, ledger 042/44 | [Sonraki yayınlarda kalıcı gate](docs/price-dispatch-drain.md) |
 | R2A Single Migrator | Tek migration aktörü ve R1 uyumluluğu | Exact `e8f447f` | Gerçek PG 239, backend 1019, frontend 101 ve canlı kabul geçti | **LIVE ACCEPTED** | R2A kabulünde 042/44 ve sıfır pending. Eski R1 kaldırıldı | R2B yayını tamamlandı |
-| R2B HB 044 | Tek aktörle kontrollü 044/45, nullable şema, CASH OFF | Exact `3a43bd8` | Önceki 244 PG / 1023 backend / 101 frontend ve hedefli 6 + 5 korundu. Canlı şema ve UI doğrulandı | **LIVE ACCEPTED** | 044/45, sıfır pending, CASH OFF, AES-256 yedek, gate açık, TY/HB doğal job başarılı | R4A exact aday ve ayrı yayın onayı |
-| R4A HB 429 backpressure | Merchant kapasitesi, güvenli bekleme ve yeniden doğrulama | `codex/erp30-r4a-release-candidate` | Gerçek PG 225, odaklı backend 52, frontend 57 ve lint/build geçti | Ayrı yayın onayı bekliyor | R2B canlı kabulü, ilk geçiş kapasite mutabakatı ve bütün worker'ların R4A protokolü | [İlk geçiş ve kapasite mutabakatı](docs/price-dispatch-drain.md#r4a-ilk-geçiş-ve-kapasite-mutabakatı) |
+| R2B HB 044 | Tek aktörle kontrollü 044/45, nullable şema, CASH OFF | Exact `3a43bd8` | Önceki 244 PG / 1023 backend / 101 frontend ve hedefli 6 + 5 korundu. Canlı şema ve UI doğrulandı | **LIVE ACCEPTED** | 044/45, sıfır pending, CASH OFF, AES-256 yedek, gate açık, TY/HB doğal job başarılı | R4A yayını tamamlandı |
+| R4A HB 429 backpressure | Merchant kapasitesi, güvenli bekleme ve yeniden doğrulama | Exact `03bda1e` | Gerçek PG 225, odaklı backend 52, frontend 57 ve lint/build geçti | **LIVE ACCEPTED** | 044/45, sıfır pending, gate açık, beş doğal HB upload ve listing doğrulandı, yeni UNKNOWN/audit debt yok | R3A Economic Evidence Engine ve yedek maliyeti değerlendirmesi |
 | R3 HB ekonomi | Merchant/SKU kanıtı ve nakit katkının izlenebilirliği, kontrollü aktivasyon | Kanıt otomasyonu ve aktivasyon açık | Girdi ve kapalı varsayılan regresyonları var, canlı kabul açık | Kapalı | R4A canlı kabulü, güvenilir komisyon KDV, kampanya, kargo, maliyet ve kimlik kanıtı | İzole otomatik kanıt ve kapsamlı kabul, sonra sınırlı aktivasyon |
 | R4 kalan fiyat uyumu / recovery | Güncel fiyatla güvenli tekrar değerlendirme ve tarihsel makbuz mutabakatı | Drift kısmi `1587218`; recovery taslak `3965f8c` | Birleşik drift/recovery kabulü açık | Bekliyor | R1 gate ve güncel canonical | SKU drift ve makbuzsuz recovery ayrı işler |
 | R5 Gratis / Finance / Rossmann / Repricer V3 | Üyelik ve stok dışı eşleştirme, finans kohortu, izinli Rossmann veri erişimi ve V3 kabulü | Bağımsız kapanış işleri açık | Birleşik kabul açık | Bekliyor | Dış veri erişimi ve R4 güvenlikleri | Yalnız doğrulanabilir işleri kapat, erişim istisnasını ayrı onaya sun |
 | R6 ERP 3.0 kabulü | Birleşik iş akışı kabulü, günlük şifreli yedek ve geri dönüş kanıtı, sürüm yayını | Kapanış adayı bekliyor | Uçtan uca kabul açık | Bekliyor | R1–R5 ve kalıcı günlük yedek otomasyonu | Birleşik sürüm adayını doğrula, onayla ve yayınla |
 
-R2B 044 pre-deploy sırasında tek kez uygulandı. ERP başlangıcı ledger
+R2B 044 pre-deploy sırasında tek kez uygulandı. R4A pre-deploy 044/45 ledger’ı
+ve mevcut şemayı değişiklik olmadan doğruladı. ERP başlangıcı ledger
 doğrulaması yapıyor ve startup migration kapalı. Normal Railway restart
 ON_FAILURE / 3, drain 60 sn. HB CASH ve Floor Recovery kapalı.
 
