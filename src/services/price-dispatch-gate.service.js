@@ -97,11 +97,11 @@ class PriceDispatchGate {
     });
     let persistenceUncertain = false;
     try {
-      return await apply(async (send) => {
+      return await apply(async (send, authorize) => {
         let response;
         try {
           await this.#change(
-            (state) => {
+            async (state, client) => {
               const current = state.tickets.find(({ id }) => id === ticket.id);
               if (
                 state.closed ||
@@ -109,6 +109,7 @@ class PriceDispatchGate {
                 current?.phase !== "preparing"
               )
                 throw dispatchPaused();
+              if (authorize) await authorize(client);
               current.phase = "authorized";
               return state;
             },

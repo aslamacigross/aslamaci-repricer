@@ -15,6 +15,9 @@ const {
   HepsiburadaFloorRecoveryService,
 } = require("./services/hepsiburada-floor-recovery.service");
 const { PriceDispatchGate } = require("./services/price-dispatch-gate.service");
+const {
+  HepsiburadaUploadBackpressure,
+} = require("./services/hepsiburada-upload-backpressure.service");
 const { ActionService } = require("./services/action.service");
 const {
   HepsiburadaActionService,
@@ -106,6 +109,10 @@ function createContainer(overrides = {}) {
   const hepsiburada = overrides.hepsiburada || new HepsiburadaService();
   if (!overrides.trendyol) trendyol.dispatchGate = dispatchGate;
   if (!overrides.hepsiburada) hepsiburada.dispatchGate = dispatchGate;
+  const hbUploadScope = hepsiburada.priceUploadMerchantScope?.();
+  const hbUploadBackpressure = hbUploadScope
+    ? new HepsiburadaUploadBackpressure(transaction, hbUploadScope)
+    : undefined;
   const audit = overrides.audit || new AuditRepository(db);
   const settings = overrides.settings || new SettingsRepository(db);
   const products = overrides.products || new ProductRepository(db);
@@ -192,6 +199,7 @@ function createContainer(overrides = {}) {
     overrides.hepsiburadaActionService ||
     new HepsiburadaActionService({
       dispatchGate,
+      uploadBackpressure: hbUploadBackpressure,
       withTransaction: transaction,
       actions,
       products,

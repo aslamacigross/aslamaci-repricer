@@ -1,6 +1,9 @@
 const { HepsiburadaPilotPolicy } = require("../domain/hepsiburada-pilot");
 const { AppError } = require("../utils/errors");
 const {
+  priceUploadProvenance,
+} = require("./hepsiburada-upload-backpressure.service");
+const {
   matchesOwnListing,
 } = require("../domain/hepsiburada-merchant-identity");
 const { proposePrice, safetyCheck } = require("../domain/repricer");
@@ -69,6 +72,7 @@ function uploadState(payload) {
 class HepsiburadaActionService {
   constructor({
     dispatchGate,
+    uploadBackpressure,
     withTransaction,
     actions,
     products,
@@ -79,6 +83,7 @@ class HepsiburadaActionService {
   }) {
     Object.assign(this, {
       dispatchGate,
+      uploadBackpressure,
       withTransaction,
       actions,
       products,
@@ -437,7 +442,10 @@ class HepsiburadaActionService {
     const apply = (dispatch) => this.#apply(id, actor, dispatch);
     return this.dispatchGate
       ? this.dispatchGate.run(id, "HEPSIBURADA", apply)
-      : apply((send) => send());
+      : apply(async (send, authorize) => {
+          if (authorize) await this.withTransaction(authorize);
+          return send();
+        });
   }
 
   async #apply(id, actor, dispatch) {
@@ -623,7 +631,24 @@ class HepsiburadaActionService {
           409,
           "HEPSIBURADA_PRICE_MUTATION_DISABLED",
         );
-      await this.actions.updateStatus(id, "SENDING", { actor }, client);
+      const uploadScope = this.uploadBackpressure?.key;
+      await this.uploadBackpressure?.reserve(client);
+      await this.actions.updateStatus(
+        id,
+        "SENDING",
+        {
+          actor,
+          ...(uploadScope
+            ? {
+                apiResponse: {
+                  ...locked.api_response,
+                  hbUploadScope: uploadScope,
+                },
+              }
+            : {}),
+        },
+        client,
+      );
       await this.audit.record(
         {
           actor,
@@ -752,25 +777,42 @@ class HepsiburadaActionService {
           latestQuote,
         );
       }
-      submission = await dispatch((permit) => {
-        dispatchStarted = true;
-        return this.hepsiburada.submitPriceUpdate(
-          {
-            merchantSku: product.merchant_sku || product.barcode,
-            hbSku: product.hb_sku || product.marketplace_product_id,
-            price: Number(locked.proposed_price),
-          },
-          permit,
-        );
-      });
+      submission = await dispatch(
+        (permit) => {
+          dispatchStarted = true;
+          return this.hepsiburada.submitPriceUpdate(
+            {
+              merchantSku: product.merchant_sku || product.barcode,
+              hbSku: product.hb_sku || product.marketplace_product_id,
+              price: Number(locked.proposed_price),
+            },
+            permit,
+          );
+        },
+        this.uploadBackpressure &&
+          ((client) => this.uploadBackpressure.assertCooldownElapsed(client)),
+      );
     } catch (error) {
-      if (!dispatchStarted && error.code === "PRICE_DISPATCH_PAUSED") {
+      if (
+        !dispatchStarted &&
+        (error.code === "PRICE_DISPATCH_PAUSED" || Number(error.status) === 429)
+      ) {
         await this.actions.releaseUnsentClaim(locked);
+        if (Number(error.status) === 429)
+          error.code = "HB_UPLOAD_CAPACITY_DEFERRED";
         throw error;
       }
       if (dispatchStarted) {
         // SENDING is deliberately nonterminal. A timeout/missing upload ID does
         // not prove rejection, and must not free findOpen or permit a retry.
+        const provenance = priceUploadProvenance(error);
+        if (Number(error.status) === 429 && this.uploadBackpressure) {
+          try {
+            await this.uploadBackpressure.recordRateLimit(error);
+          } catch {
+            // The committed reservation and SENDING claim still hold capacity.
+          }
+        }
         try {
           await this.withTransaction(async (client) => {
             await this.actions.updateStatus(
@@ -780,9 +822,13 @@ class HepsiburadaActionService {
                 actor,
                 error: "External outcome UNKNOWN",
                 apiResponse: {
+                  ...(this.uploadBackpressure
+                    ? { hbUploadScope: this.uploadBackpressure.key }
+                    : {}),
                   dispatch: {
                     outcome: "UNKNOWN",
                     code: error.code || "TRANSPORT_ERROR",
+                    ...(provenance ? { provenance } : {}),
                   },
                 },
               },
@@ -797,6 +843,7 @@ class HepsiburadaActionService {
                 after: {
                   outcome: "UNKNOWN",
                   code: error.code || "TRANSPORT_ERROR",
+                  ...(provenance ? { provenance } : {}),
                 },
               },
               client,
@@ -836,9 +883,16 @@ class HepsiburadaActionService {
       });
       throw error;
     }
+    const submissionProvenance = priceUploadProvenance({
+      uploadProvenance: submission.provenance,
+    });
     const receipt = {
       submission: submission.response,
+      ...(this.uploadBackpressure
+        ? { hbUploadScope: this.uploadBackpressure.key }
+        : {}),
       dispatchReceipt: {
+        ...(submissionProvenance ? { provenance: submissionProvenance } : {}),
         outcome: "ACCEPTED",
         uploadId: submission.uploadId,
         actor,
@@ -905,10 +959,11 @@ class HepsiburadaActionService {
         409,
         "MARKETPLACE_EXECUTOR_MISMATCH",
       );
-    const batchResponse = await this.hepsiburada.getListingUploadStatus(
-      "price",
-      action.batch_id,
-    );
+    const read = () =>
+      this.hepsiburada.getListingUploadStatus("price", action.batch_id);
+    const batchResponse = this.uploadBackpressure
+      ? await this.uploadBackpressure.poll(action, read)
+      : await read();
     const state = uploadState(batchResponse);
     if (state === "FAILED")
       return {

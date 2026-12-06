@@ -219,8 +219,18 @@ test(
           /ERR_SOCKET_BAD_PORT/,
         );
         assert.deepEqual(await fixtureState(db), after);
-        await run(preDeploy);
-        assert.deepEqual(await fixtureState(db), after);
+        // A second pre-deploy must not attempt 044 DDL, which would need
+        // ACCESS EXCLUSIVE on products and time out behind this reader.
+        const reader = await db.connect();
+        try {
+          await reader.query("BEGIN");
+          await reader.query("LOCK TABLE products IN ACCESS SHARE MODE");
+          await run(preDeploy);
+          assert.deepEqual(await fixtureState(db), after);
+        } finally {
+          await reader.query("ROLLBACK");
+          reader.release();
+        }
 
         const owner = await db.connect();
         try {

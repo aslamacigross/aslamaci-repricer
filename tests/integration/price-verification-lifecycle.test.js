@@ -22,6 +22,9 @@ const {
   PriceDispatchGate,
 } = require("../../src/services/price-dispatch-gate.service");
 const { SyncService } = require("../../src/services/sync.service");
+const {
+  HepsiburadaUploadBackpressure,
+} = require("../../src/services/hepsiburada-upload-backpressure.service");
 
 let db,
   raw,
@@ -1071,4 +1074,340 @@ test("loss of the final gate transaction after POST starts waits for receipt and
     "requires_reconciliation",
   );
   assert.equal(posts.TRENDYOL, 1);
+});
+
+async function capacityFixture(count) {
+  const generated = await generate("HEPSIBURADA");
+  const action = generated.items[0];
+  await approval.approve(action.id, "human");
+  const entries = await Promise.all(
+    Array.from({ length: count }, (_, i) =>
+      actions.create({
+        ...action,
+        barcode: `OTHER-${i}`,
+        idempotency_key: `capacity-fixture-${i}`,
+        status: "APPROVED",
+      }),
+    ),
+  );
+  return { action, entries };
+}
+
+async function registerFixtureReceipt(row, uploadId, scope) {
+  return actions.updateStatus(row.id, "AWAITING_RESULT", {
+    batchId: uploadId,
+    apiResponse: {
+      ...(scope ? { hbUploadScope: scope } : {}),
+      dispatchReceipt: { uploadId },
+    },
+  });
+}
+
+test("HB capacity defers sixth action without a POST; terminal poll frees only provider capacity", async () => {
+  const { action, entries } = await capacityFixture(6);
+  const legacyUnknown = entries.pop();
+  await actions.updateStatus(legacyUnknown.id, "SENDING", {
+    apiResponse: { dispatch: { outcome: "UNKNOWN" } },
+  });
+  const executor = executors.HEPSIBURADA;
+  const backpressure = new HepsiburadaUploadBackpressure(
+    actions.withTransaction,
+    "test:merchant",
+  );
+  executor.uploadBackpressure = backpressure;
+  const receipts = await Promise.all(
+    entries.map((row, i) => registerFixtureReceipt(row, `receipt-${i}`)),
+  );
+  const before = await actions.get(action.id);
+  await assert.rejects(executor.apply(action.id, "human"), {
+    code: "HB_UPLOAD_CAPACITY_DEFERRED",
+    details: {
+      limit: 5,
+      occupied: 5,
+      pendingUploads: 5,
+      unreconciledReservations: 0,
+      unknownReservations: 0,
+      cooldownMs: 0,
+    },
+  });
+  const deferred = await actions.get(action.id);
+  assert.equal(deferred.status, "APPROVED");
+  assert.equal(deferred.approved_at.getTime(), before.approved_at.getTime());
+  assert.equal(deferred.sent_at, null);
+  assert.equal(posts.HEPSIBURADA, 0);
+  assert.deepEqual((await gate.status()).tickets, []);
+
+  let polls = 0;
+  const last = receipts.at(-1);
+  const read = async () => {
+    polls++;
+    return { id: last.batch_id, status: "Done" };
+  };
+  await Promise.all([
+    backpressure.poll(last, read),
+    backpressure.poll(last, read),
+  ]);
+  assert.equal((await backpressure.poll(last, read)).status, "DONE");
+  assert.equal(polls, 1);
+  assert.equal((await actions.get(last.id)).status, "AWAITING_RESULT");
+  const sent = await executor.apply(action.id, "human");
+  assert.equal(sent.status, "AWAITING_RESULT");
+  assert.equal(sent.api_response.hbUploadScope, backpressure.key);
+  assert.equal(posts.HEPSIBURADA, 1);
+  assert.equal((await actions.get(legacyUnknown.id)).status, "SENDING");
+  assert.equal(
+    (await actions.get(legacyUnknown.id)).api_response.hbUploadScope,
+    undefined,
+  );
+});
+
+test("deferred HB approval rechecks current economics, price and expiry", async () => {
+  const { action, entries } = await capacityFixture(5);
+  const executor = executors.HEPSIBURADA;
+  const backpressure = new HepsiburadaUploadBackpressure(
+    actions.withTransaction,
+    "test:merchant",
+  );
+  executor.uploadBackpressure = backpressure;
+  const receipts = await Promise.all(
+    entries.map((row, i) => registerFixtureReceipt(row, `pending-${i}`)),
+  );
+  await assert.rejects(executor.apply(action.id, "human"), {
+    code: "HB_UPLOAD_CAPACITY_DEFERRED",
+  });
+  const terminal = receipts.at(-1);
+  await backpressure.poll(terminal, async () => ({
+    id: terminal.batch_id,
+    status: "Done",
+  }));
+  await db.query(
+    "UPDATE products SET min_price=2000 WHERE marketplace='HEPSIBURADA' AND barcode='VERIFY'",
+  );
+  await assert.rejects(executor.apply(action.id, "human"), {
+    code: "SAFETY_BLOCKED",
+  });
+  await db.query(
+    "UPDATE products SET min_price=805 WHERE marketplace='HEPSIBURADA' AND barcode='VERIFY'",
+  );
+  await db.query(
+    "UPDATE repricer_actions SET expires_at=NOW()-interval '1 minute' WHERE id=$1",
+    [action.id],
+  );
+  await assert.rejects(executor.apply(action.id, "human"), {
+    code: "ACTION_EXPIRED",
+  });
+  await db.query(
+    "UPDATE repricer_actions SET expires_at=NOW()+interval '1 minute' WHERE id=$1",
+    [action.id],
+  );
+  provider.HEPSIBURADA.price = 960;
+  await assert.rejects(executor.apply(action.id, "human"), {
+    code: "MARKET_PRICE_MISMATCH",
+  });
+  assert.equal((await actions.get(action.id)).status, "STALE");
+  assert.equal(posts.HEPSIBURADA, 0);
+  assert.deepEqual((await gate.status()).tickets, []);
+});
+
+test(
+  "real PG: concurrent workers reserve five slots and retain unknown slots across workers",
+  {
+    skip: process.env.ASLAMACI_HB_DATABASE !== "postgres",
+  },
+  async () => {
+    const { entries } = await capacityFixture(6);
+    const claim = async (row, merchant) => {
+      const process = new HepsiburadaUploadBackpressure(
+        actions.withTransaction,
+        merchant,
+      );
+      return actions.withTransaction(async (client) => {
+        await client.query(
+          "SELECT id FROM repricer_actions WHERE id=$1 FOR UPDATE",
+          [row.id],
+        );
+        await process.reserve(client);
+        return actions.updateStatus(
+          row.id,
+          "SENDING",
+          {
+            apiResponse: {
+              hbUploadScope: process.key,
+              dispatch: { outcome: "UNKNOWN" },
+            },
+          },
+          client,
+        );
+      });
+    };
+    const results = await Promise.allSettled(
+      entries.map((row) => claim(row, "test:merchant")),
+    );
+    assert.equal(
+      results.filter((result) => result.status === "fulfilled").length,
+      5,
+    );
+    const waitingIndex = results.findIndex(
+      (result) => result.status === "rejected",
+    );
+    assert.equal(
+      results[waitingIndex].reason.code,
+      "HB_UPLOAD_CAPACITY_DEFERRED",
+    );
+    const waiting = entries[waitingIndex];
+    await assert.rejects(claim(waiting, "test:merchant"), {
+      code: "HB_UPLOAD_CAPACITY_DEFERRED",
+      details: {
+        limit: 5,
+        occupied: 5,
+        pendingUploads: 0,
+        unreconciledReservations: 5,
+        unknownReservations: 5,
+        cooldownMs: 0,
+      },
+    });
+    assert.equal((await actions.get(waiting.id)).status, "APPROVED");
+    assert.equal(
+      (await claim(waiting, "test:another-merchant")).status,
+      "SENDING",
+    );
+  },
+);
+
+test("HB external 429 preserves UNKNOWN, redacted evidence and merchant cooldown", async () => {
+  const { action, entries } = await capacityFixture(1);
+  const executor = executors.HEPSIBURADA;
+  const backpressure = new HepsiburadaUploadBackpressure(
+    actions.withTransaction,
+    "test:merchant",
+  );
+  executor.uploadBackpressure = backpressure;
+  provider.HEPSIBURADA.postError = Object.assign(
+    new Error("private response body"),
+    {
+      status: 429,
+      code: "HTTP_429",
+      retryAfterMs: 90000,
+      uploadProvenance: {
+        status: 429,
+        retryAfterMs: 90000,
+        correlationId: "hb-example-429",
+        responseBody: "private response body",
+      },
+    },
+  );
+  await assert.rejects(executor.apply(action.id, "human"), {
+    code: "HB_SUBMISSION_OUTCOME_UNKNOWN",
+  });
+  const stored = await actions.get(action.id);
+  assert.equal(stored.status, "SENDING");
+  assert.deepEqual(stored.api_response.dispatch.provenance, {
+    endpoint: "price-uploads",
+    status: 429,
+    retryAfterMs: 90000,
+    correlationId: "sha256:9cb37381d713209b60aa9356",
+  });
+  assert.ok(!JSON.stringify(events).includes("private response body"));
+  assert.ok(!JSON.stringify(events).includes("hb-example-429"));
+  const otherProcess = new HepsiburadaUploadBackpressure(
+    actions.withTransaction,
+    "test:merchant",
+  );
+  await assert.rejects(
+    actions.withTransaction((client) => otherProcess.reserve(client)),
+    {
+      code: "HB_UPLOAD_CAPACITY_DEFERRED",
+    },
+  );
+  assert.equal((await actions.get(entries[0].id)).status, "APPROVED");
+  await assert.rejects(executor.apply(action.id, "human"), {
+    code: "DUPLICATE_APPLY",
+  });
+  assert.equal(posts.HEPSIBURADA, 1);
+  assert.deepEqual((await gate.status()).tickets, []);
+});
+
+test("a durable HB cooldown blocks an already reserved unsent action without blocking TY", async () => {
+  const { action } = await capacityFixture(0);
+  const executor = executors.HEPSIBURADA;
+  executor.uploadBackpressure = new HepsiburadaUploadBackpressure(
+    actions.withTransaction,
+    "test:merchant",
+  );
+  const otherWorker = new HepsiburadaUploadBackpressure(
+    actions.withTransaction,
+    "test:merchant",
+  );
+  const before = await actions.get(action.id);
+  provider.HEPSIBURADA.beforeRead = async () => {
+    assert.equal((await actions.get(action.id)).status, "SENDING");
+    await otherWorker.recordRateLimit({ retryAfterMs: 90000 });
+  };
+  await assert.rejects(executor.apply(action.id, "human"), (error) => {
+    assert.equal(error.code, "HB_UPLOAD_CAPACITY_DEFERRED");
+    assert.ok(error.details.cooldownMs > 0);
+    return true;
+  });
+  const after = await actions.get(action.id);
+  assert.equal(after.status, "APPROVED");
+  assert.equal(after.approved_at.getTime(), before.approved_at.getTime());
+  assert.equal(after.sent_at, null);
+  assert.equal(posts.HEPSIBURADA, 0);
+  assert.deepEqual((await gate.status()).tickets, []);
+
+  const ty = (await generate("TRENDYOL")).items[0];
+  await approval.approve(ty.id, "human");
+  assert.equal(
+    (await executors.TRENDYOL.apply(ty.id, "human")).status,
+    "AWAITING_RESULT",
+  );
+  assert.equal(posts.TRENDYOL, 1);
+});
+
+test("HB final GET 429 releases an unstarted action without changing its approval", async () => {
+  const { action } = await capacityFixture(0);
+  const executor = executors.HEPSIBURADA;
+  const before = await actions.get(action.id);
+  executor.uploadBackpressure = new HepsiburadaUploadBackpressure(
+    actions.withTransaction,
+    "test:merchant",
+  );
+  provider.HEPSIBURADA.beforeRead = () => {
+    throw Object.assign(new Error("read limit"), {
+      status: 429,
+      code: "HTTP_429",
+    });
+  };
+  await assert.rejects(executor.apply(action.id, "human"), {
+    code: "HB_UPLOAD_CAPACITY_DEFERRED",
+  });
+  const after = await actions.get(action.id);
+  assert.equal(after.status, "APPROVED");
+  assert.equal(after.approved_at.getTime(), before.approved_at.getTime());
+  assert.equal(after.sent_at, null);
+  assert.equal(posts.HEPSIBURADA, 0);
+});
+
+test("HB gate closes after capacity claim without sending or holding the slot", async () => {
+  const { action, entries } = await capacityFixture(4);
+  const executor = executors.HEPSIBURADA;
+  const backpressure = new HepsiburadaUploadBackpressure(
+    actions.withTransaction,
+    "test:merchant",
+  );
+  executor.uploadBackpressure = backpressure;
+  await Promise.all(
+    entries.map((row, i) => registerFixtureReceipt(row, `receipt-${i}`)),
+  );
+  provider.HEPSIBURADA.beforeRead = () => gate.setClosed(true);
+  await assert.rejects(executor.apply(action.id, "human"), {
+    code: "PRICE_DISPATCH_PAUSED",
+  });
+  assert.equal((await actions.get(action.id)).status, "APPROVED");
+  assert.equal(posts.HEPSIBURADA, 0);
+  assert.equal((await gate.status()).quiescent, true);
+  await gate.setClosed(false);
+  await assert.doesNotReject(() =>
+    actions.withTransaction((client) => backpressure.reserve(client)),
+  );
 });

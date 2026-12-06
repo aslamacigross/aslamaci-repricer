@@ -8,15 +8,17 @@ Canlı canonical, Railway `preview-v2` ve GitHub `release/preview-v2-r1`.
 Exact SHA `3a43bd87055610b347571717eb5ce641470e654b`, Railway deployment
 `8771f07d-2881-4254-b0ee-98dc9ce94ff7`. Ayrı Railway `production` ortamı
 `release/production` ve `d1e30d13c21f4e8504601b99fcf909b23fd55295` üzerinde.
-Canlı yayınlar aşağıdaki sırayla ilerler. Lokal hazırlık bağımsız yürüyebilir.
+Canlı sıra R1 → R2A → R2B → R4A → R3 → kalan R4 işleri → R5 → R6.
+Lokal hazırlık bağımsız yürüyebilir.
 
 | Sıra | Tamamlanma kriteri | Kod | Test | Canlı | Bağımlılık / bloker | Sonraki aksiyon |
 | --- | --- | --- | --- | --- | --- | --- |
 | R1 Gate + File Market | İlk geçiş mutabakatı, kapalı gate ve selector kabulü, otomasyonların geri yüklenmesi | Exact `6fac7f8` | Birleşik regresyon ve canlı kabul geçti | **LIVE ACCEPTED** | AES-256 yedek, HTTP 503 gate kanıtı, geçici bariyerler kaldırıldı, TY/HB doğal akış doğrulandı, ledger 042/44 | [Sonraki yayınlarda kalıcı gate](docs/price-dispatch-drain.md) |
 | R2A Single Migrator | Tek migration aktörü ve R1 uyumluluğu | Exact `e8f447f` | Gerçek PG 239, backend 1019, frontend 101 ve canlı kabul geçti | **LIVE ACCEPTED** | R2A kabulünde 042/44 ve sıfır pending. Eski R1 kaldırıldı | R2B yayını tamamlandı |
-| R2B HB 044 | Tek aktörle kontrollü 044/45, nullable şema, CASH OFF | Exact `3a43bd8` | Önceki 244 PG / 1023 backend / 101 frontend ve hedefli 6 + 5 korundu. Canlı şema ve UI doğrulandı | **LIVE ACCEPTED** | 044/45, sıfır pending, CASH OFF, AES-256 yedek, gate açık, TY/HB doğal job başarılı | R4A ayrı entegrasyon onayı |
-| R3 HB ekonomi | Merchant/SKU kanıtı ve nakit katkının izlenebilirliği, kontrollü aktivasyon | Kanıt otomasyonu ve aktivasyon açık | Girdi ve kapalı varsayılan regresyonları var, canlı kabul açık | Kapalı | R2, güvenilir komisyon KDV, kampanya, kargo, maliyet ve kimlik kanıtı | İzole otomatik kanıt ve kapsamlı kabul, sonra sınırlı aktivasyon |
-| R4 Fiyat uyumu / 429 / recovery | Güncel fiyatla güvenli tekrar değerlendirme, kontrollü HB kapasitesi ve makbuz mutabakatı | R4A backpressure `8ad4b23` lokal hazır. Drift kısmi `1587218`; recovery taslak `3965f8c` | R4A gerçek PG 239, backend 1025, lint/build geçti. Birleşik drift/recovery kabulü açık | Bekliyor | R1 gate, güncel canonical ve tüm fiyat gönderen worker’larda aynı kapasite protokolü | R4A bağımsız inceleme. SKU drift ve makbuzsuz recovery ayrı işler |
+| R2B HB 044 | Tek aktörle kontrollü 044/45, nullable şema, CASH OFF | Exact `3a43bd8` | Önceki 244 PG / 1023 backend / 101 frontend ve hedefli 6 + 5 korundu. Canlı şema ve UI doğrulandı | **LIVE ACCEPTED** | 044/45, sıfır pending, CASH OFF, AES-256 yedek, gate açık, TY/HB doğal job başarılı | R4A exact aday ve ayrı yayın onayı |
+| R4A HB 429 backpressure | Merchant kapasitesi, güvenli bekleme ve yeniden doğrulama | `codex/erp30-r4a-release-candidate` | Gerçek PG 225, odaklı backend 52, frontend 57 ve lint/build geçti | Ayrı yayın onayı bekliyor | R2B canlı kabulü, ilk geçiş kapasite mutabakatı ve bütün worker'ların R4A protokolü | [İlk geçiş ve kapasite mutabakatı](docs/price-dispatch-drain.md#r4a-ilk-geçiş-ve-kapasite-mutabakatı) |
+| R3 HB ekonomi | Merchant/SKU kanıtı ve nakit katkının izlenebilirliği, kontrollü aktivasyon | Kanıt otomasyonu ve aktivasyon açık | Girdi ve kapalı varsayılan regresyonları var, canlı kabul açık | Kapalı | R4A canlı kabulü, güvenilir komisyon KDV, kampanya, kargo, maliyet ve kimlik kanıtı | İzole otomatik kanıt ve kapsamlı kabul, sonra sınırlı aktivasyon |
+| R4 kalan fiyat uyumu / recovery | Güncel fiyatla güvenli tekrar değerlendirme ve tarihsel makbuz mutabakatı | Drift kısmi `1587218`; recovery taslak `3965f8c` | Birleşik drift/recovery kabulü açık | Bekliyor | R1 gate ve güncel canonical | SKU drift ve makbuzsuz recovery ayrı işler |
 | R5 Gratis / Finance / Rossmann / Repricer V3 | Üyelik ve stok dışı eşleştirme, finans kohortu, izinli Rossmann veri erişimi ve V3 kabulü | Bağımsız kapanış işleri açık | Birleşik kabul açık | Bekliyor | Dış veri erişimi ve R4 güvenlikleri | Yalnız doğrulanabilir işleri kapat, erişim istisnasını ayrı onaya sun |
 | R6 ERP 3.0 kabulü | Birleşik iş akışı kabulü, günlük şifreli yedek ve geri dönüş kanıtı, sürüm yayını | Kapanış adayı bekliyor | Uçtan uca kabul açık | Bekliyor | R1–R5 ve kalıcı günlük yedek otomasyonu | Birleşik sürüm adayını doğrula, onayla ve yayınla |
 
@@ -50,10 +52,14 @@ Gratis geliştirmesi güncel canonical release üzerinden bağımsız ilerleyebi
 Ortak Products/CostSelector değişiklikleri merge öncesi birlikte sınanır.
 Ayrı işler tek büyük branch'te birleştirilmez. Yeni kapsam ERP 3.0 kapanışını geciktirmemeli.
 
-### ERP 3.0 sonrası — pazaryeri genişlemesi
+### ERP 3.1 — pazaryeri ve tedarikçi genişlemesi
 
-N11, Pazarama, PTTAVM, İdefix, Amazon TR ve Ozon entegrasyonları; güvenilir
-ortak ERP altyapısının modüler kullanımı. Mevcut parked branch'ler korunur.
+ERP 3.1 yalnız ERP 3.0 R6 **LIVE ACCEPTED** sonrasında başlar. N11, PTTAVM,
+Pazarama ve İdefix için, sağlayıcı API yetenekleri ölçüsünde Trendyol ve
+Hepsiburada ile işlevsel paralellik hedeflenir. Mion mevcut merkezi
+tedarikçi, katalog, fiyat, stok, kampanya, mapping ve maliyet mimarisine
+entegre edilir. Amazon TR, Ozon ve Shopify ayrı entegrasyon gündeminde
+kalır.
 
 ### ERP 3.5 — ticari zekâ
 

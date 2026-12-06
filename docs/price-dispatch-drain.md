@@ -196,11 +196,59 @@ değiştirilmez. Tek migrator, HB 044, own-price drift ve recovery ayrı
 paketlerdir. Kapanış sırası [ERP 3.0 Release Train panosunda](../IMPLEMENTATION_STATUS.md)
 takip edilir.
 
-HB kapasite çalışmasında merchant bazlı durable pending upload görünümü,
-status polling, sağlayıcının kanıtlanmış sınırına göre backpressure,
-Retry-After, x-correlation-id ve redakte cevap kaynağı birlikte ele alınır.
-Belirsiz POST körlemesine tekrarlanmaz. HTTP 429 sonrası SENDING korunur.
-Gözlenen beş başarı artı bir 429, tek başına sabit bir limit seçmek için
-yeterli kanıt değildir.
+### R4A ilk geçiş ve kapasite mutabakatı
+
+1. Ayrı exact yayın onayıyla [kalıcı yayın ön kontrollerini](../DEPLOYMENT.md)
+   tamamla. Kaynak migration ağacı R2B ile aynı, canlı ledger 044/45 ve
+   pending sıfır olmalı. HB CASH ve Floor Recovery kapalı, pilot kapsamı boş
+   olmalı. Taze şifreli yedeği bu kontrollerden sonra al ve doğrula.
+2. Kalıcı gate'i kapat. Sıfır durable ticket, aktif fiyat handler'ı ve audit
+   borcuyla quiescence doğrula. Merchant için ERP'deki makbuzlu HB
+   `AWAITING_RESULT` kayıtlarını benzersiz upload ID üzerinden karşılaştır.
+   Legacy makbuzun `dispatchReceipt.uploadId` ve `batch_id` değerleri
+   eşleşmeli. Bekleyen veya alınamayan status, kapasiteyi işgal eder.
+   Eşleşmeyen makbuz ya da yeni belirsiz dış gönderim varsa inceleme bitene
+   kadar gate kapalı kalır.
+3. Provider status GET yalnız bilinen upload ID'sini doğrular. Sıfır ERP
+   kaydı merchant kapasitesinin boş olduğunu kanıtlamaz. ERP dışı
+   entegrasyonlardan, panelden ve varsa stok/envanter upload'larından gelen
+   bekleyen işlemlerin kapsamını operatörle doğrula. Ortak kapasiteye etki
+   eden kaynaklar için geçiş boyunca yeni upload oluşmayacağını ve bilinen
+   açık işlemlerin durumunu doğrula. Kaynak veya aktif işlem kapsamı
+   belirsizse kapasiteyi boş kabul etme ve gate'i açma. Tarihsel 73 UNKNOWN
+   SKU kayıtları korunur.
+4. Yalnız preview-v2 ref'i FF-only, exact ERP pin'i staged ve apply edilir.
+   Pre-deploy 044/45 ve nullable JSONB şemasını aynı migrator kilidi altında
+   doğrular, 044 DDL'yi atlar. Runtime verify-only, normal ON_FAILURE / 3 ve
+   drain 60 saniye olmalı. Exact SHA, `/health`, `/ready`, `/version` ve
+   ledger doğrulandıktan sonra eski worker'ların kaldırıldığını ve fiyat
+   gönderen her ERP worker'ının R4A protokolünde olduğunu doğrula.
+5. ERP'nin eski makbuzlu bekleyen upload'ları yeniden gönderilmeden kapasite
+   hesabına girer. Yalnız aynı makbuzun doğrulanmış terminal provider
+   status'u kapasiteyi serbest bırakır. Kendi listing fiyatı teyidi ayrıca
+   sürer. Gate'i aç ve TY/HB doğal job, makbuzlar, verification ve
+   auditPending durumuyla birlikte izle. Yeni belirsizlik, sahiplik sorunu
+   veya başarısız deployment halinde gate kapalı kalır ve gerçek receipt
+   durumu korunur.
+
+HB'nin yayımladığı sınır aynı anda bekleyen beş listing güncellemesidir.
+R4A aynı merchant'ın ERP fiyat işlemlerini bu sınır içinde rezervasyonla
+yönetir. Provider'ın diğer kaynaklardan kullandığı kapasiteyi göremez. Bir
+429, merchant cooldown'u ve varsa Retry-After süresini kaydeder. Kapı
+dispatch izni vermeden önce son cooldown kontrolü yapılır. Önceden başlamış
+işlemlerin makbuz mutabakatı sürer. Yeni bir provider çağrısı ile yerel
+kayıt arasındaki kesinti riski devam eder.
+
+Operatör `GET /api/jobs/runs` çıktısında
+`run-auto-hepsiburada-repricer.metadata.uploadCapacity` ile dolu slot,
+bekleyen makbuz, mutabakat bekleyen rezervasyon, açık UNKNOWN sayısı ve
+cooldown'u görebilir. Manuel apply için aynı tanı bilgisi geçici 429
+yanıtının `details` alanındadır. Makbuz ve hata kaydında endpoint, durum,
+Retry-After ve hash ile maskelenmiş correlation bulunur. Ham provider
+yanıtı saklanmaz. Beş belirsiz rezervasyon merchant'ı durdurursa operatör
+kanıt toplar. Süre dolumu veya restart bu kayıtları açmaz ve tekrar
+göndermez.
+
+[Hepsiburada Listing API kapasite sözleşmesi](https://developers.hepsiburada.com/tr/companies/hepsiburada?category=listeleme&op=Listing+Envanter+G%C3%BCncelleme+Sorgulama&product=listeleme&version=v1&view=endpoint)
 
 Kaynak: [Railway deployment teardown](https://docs.railway.com/deployments/deployment-teardown)

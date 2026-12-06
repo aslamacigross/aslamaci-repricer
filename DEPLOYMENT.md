@@ -4,7 +4,30 @@
 
 Tek Railway servisi kullanılır. Build sırasında React derlenir, runtime sırasında Express hem API'yi hem statik frontend'i sunar. PostgreSQL mevcut Railway database servisidir.
 
-## Preview Sırası
+## ERP 3.0 Kalıcı Yayın Kuralları
+
+- Canlı yayın yalnız authoritative Railway `preview-v2` ERP servisine, ayrı
+  kullanıcı onaylı exact GitHub SHA pin'iyle yapılır. `release/preview-v2-r1`
+  normal FF-only ilerletilir. Railway staged değişikliği yalnız o servisin
+  exact pin alanını içerir. Production ve `release/production` ayrıdır.
+- Exact kaynak, test manifesti, FF ancestry, etkin Railway ayarları, ortam
+  izolasyonu, sağlık, staged değişiklikler, migration ledger ve operasyonel
+  engeller kontrol edilir. Pahalı taze şifreli yedek yalnız bütün preflight
+  kontrolleri geçtikten sonra başlatılır. Yedek doğrulanmadan geliştirilmiş
+  aday canlıya alınmaz.
+- Migration, runtime restart döngüsünden ayrı ve yetkili tek pre-deploy
+  aktörüyle çalışır. Yeni migration eklenirken pre-deploy ledger ve runtime
+  şema doğrulaması birlikte güncellenir. Runner kilidi pending kontrolünden
+  önce alır. Başarısız pre-deploy yayını durdurur. Kontrollü yeni onaydan önce
+  gerçek ledger ve şema okunur. Kör retry ve otomatik DOWN kullanılmaz.
+- Preview-v2 runtime verify-only ve `SKIP_MIGRATIONS=true` ile başlar.
+  Normal runtime toparlanması `ON_FAILURE / 3` ile sürer. Railway 60 saniye
+  drain ve sağlık/readiness kontrolleri korunur.
+- Fiyatlı yayınlarda [kalıcı gate ve dispatch mutabakatı](docs/price-dispatch-drain.md)
+  uygulanır. Eski worker kaldırılmadan veya yeni belirsiz gönderim varsa
+  normal fiyat gönderimine dönülmez.
+
+## Tarihsel V2 Preview Sırası
 
 1. `feature/aslamaci-erp-v2` branch'i GitHub'a push edilir.
 2. Pull request branch'inden Railway preview environment oluşturulur.
@@ -24,7 +47,7 @@ Tek Railway servisi kullanılır. Build sırasında React derlenir, runtime sır
 13. `PRODUCT_PUBLISHING_ENABLED=false`, `CONTENT_AUTO_UPDATE_ENABLED=false` ve
     `OPPORTUNITY_AUTO_PUBLISH_ENABLED=false` doğrulanır.
 
-## Doğrulanmış V2 Preview
+## Tarihsel V2 Preview Kabulü
 
 - URL: `https://aslamaci-repricer-preview-v2.up.railway.app`
 - Railway environment: `preview-v2`
@@ -63,27 +86,12 @@ Tek Railway servisi kullanılır. Build sırasında React derlenir, runtime sır
   migration `022` aynı üç DB ayarını da `false` seed eder. Credential veya
   secret değeri okunmadı ya da raporlanmadı.
 
-## Production Öncesi Yedek
+## Geçerli Preview-v2 Railway Ayarları
 
-Railway PostgreSQL backup/snapshot özelliği kullanılır. CLI erişimi varsa standart PostgreSQL yedeği de alınabilir:
-
-```bash
-pg_dump --format=custom --no-owner --file=aslamaci-before-v2.dump "$DATABASE_URL"
-```
-
-Yedek dosyasının boş olmadığı ve restore edilebilir olduğu kontrol edilmeden production migration uygulanmaz.
-
-## Railway Ayarları
-
-`railway.toml`:
-
-- Build: `pnpm install --frozen-lockfile && pnpm build`
-- Start: `pnpm start`
-- Health: `/health`
-- Health timeout: 120 saniye
-- Failure restart: 3 deneme
-
-Sunucu açılırken bekleyen migrationlar transaction içinde idempotent olarak uygulanır.
+`railway.toml` azami 120 saniyelik preview-v2 pre-deploy ve verify-only
+runtime komutunu içerir. Uygulamanın health kontrolü `/health`, readiness
+kontrolü `/ready` üzerinden izlenir. Etkin deployment manifesti canlı kabul
+sırasında doğrulanır.
 
 Hash'li `/assets` dosyaları uzun süre immutable cache edilir; `index.html` ve SPA fallback yanıtı `no-store` olduğu için yeni release tarayıcıda eski uygulama kabuğuna takılmaz.
 
@@ -169,14 +177,8 @@ pnpm hash-password "en-az-12-karakter-guvenli-parola"
 - Mobil sidebar ve tablolar
 - `pnpm test:ui` ve `pnpm test:e2e`
 
-## Production'a Geçiş
+## Ayrı Production Ortamı
 
-Bu branch preview'a deploy edilmiştir, fakat production'a deploy edilmemiştir.
-İlerideki ilk production deploy da
-dry-run olarak yapılmalıdır. Gerçek fiyat, ürün, içerik veya stok gönderimi bu
-deployment işinin parçası değildir. Canlı repricer modu ayrı bir kullanıcı
-kararı ve pilot ürün doğrulamasından sonra panelde ikinci risk onayıyla açılır;
-otomatik fiyat gönderimi için ayrıca global repricer ve ürün bazında
-`AUTOMATIC + auto_update` gerekir. Ürün ve içerik yayın anahtarları kapalı kalır.
-
-Preview ortamı Railway deneme planındadır. Deneme süresi/credit bitmeden preview kalıcı bir plana taşınmalı veya production geçişi tamamlandıktan sonra kapatılmalıdır.
+ERP 3.0 release train, `preview-v2` ile sınırlıdır. Railway `production`
+ve GitHub `release/production` ayrı kalır. Bu ortama yönelik bir değişiklik
+ayrı bir kapsam ve yetki gerektirir.

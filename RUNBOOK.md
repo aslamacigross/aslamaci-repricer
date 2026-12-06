@@ -69,31 +69,22 @@ Panel açılamıyorsa DB'de `system_settings` içindeki `global_dry_run=true`, `
 
 ## Railway Eski Committe Kalırsa
 
-- Deployment source branch ve commit SHA kontrol edilir.
-- GitHub branch'in remote'a push edildiği doğrulanır.
-- Railway'de son deployment `Redeploy` edilir.
-- Build logunda V2 `vite build`, runtime logunda `server_started` ve `/version`
-  `2.9.0` aranır.
+- Authoritative `preview-v2` environment, ERP service ve exact SHA pin'ini
+  karşılaştır. GitHub ref tek başına deployment kanıtı değildir.
+- Etkin manifest, build ve runtime logları ile `/version` çıktısını kontrol
+  et. Yeni deployment yalnız [onaylı yayın prosedürü](DEPLOYMENT.md) ile
+  başlatılır.
 
 ## Migration Hatası
 
-- Migration transaction rollback olur; yarım migration kaydı oluşmaz.
-- `schema_migrations` tablosu ve hata veren SQL kontrol edilir.
-- Production tablosunu drop/reset etmeyin.
-- Kod düzeltildikten sonra idempotent `pnpm migrate` yeniden çalıştırılır.
-- Çoklu pazaryeri genişlemesinde beklenen sıra `022`, `023`, `024`, `025`,
-  `026`; `/ready` gerekli migration olarak
-  `026_ai_content_and_listing_health` göstermelidir.
-
-## Migration Geri Alma
-
-1. Uygulama bakım moduna alınır ve joblar kapatılır.
-2. Doğrulanmış DB backup alınır.
-3. Down migrationın sileceği V2 aksiyon/job/audit verileri kabul edilir.
-4. `pnpm migrate:down` çalıştırılır.
-5. Eski uygulama commit'i deploy edilir.
-
-Production'da backup olmadan down migration çalıştırılmaz.
+- Başarısız pre-deploy runtime başlangıcından önce yayını durdurur. Fiyat
+  gate'i kapalı tutulur. Pre-deploy logu, tam ledger ve hedef şema salt okunur
+  karşılaştırılarak rollback veya commit durumu doğrulanır.
+- Migration commit edildiyse mevcut şema korunur. Yeniden yayın veya kurtarma
+  için ayrı onay alınır. Otomatik DOWN, kör retry, ayrı canlı migration CLI
+  veya global job/maintenance değişikliği kullanılmaz.
+- Normal runtime ON_FAILURE / 3 politikası geçerlidir. Runtime şemayı
+  doğrular ve `SKIP_MIGRATIONS=true` ile başlar.
 
 ## Test Profilleri
 
