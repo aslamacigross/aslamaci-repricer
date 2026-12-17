@@ -70,6 +70,7 @@ function evidenceFromResponse(payload, scope, now = Date.now()) {
   );
   const rates = values(row, [
     "commissionRate",
+    "rate",
     "commissionrate",
     "commission_rate",
     "commissionPercentage",
@@ -103,6 +104,9 @@ function evidenceFromResponse(payload, scope, now = Date.now()) {
     flags.every((v) => typeof v === "boolean") && new Set(flags).size <= 1,
     "HB_FLOOR_COMMISSION_VAT_UNVERIFIED",
   );
+  // The authenticated listing-commission row may quote the current listing price.
+  // This observation gives no evidence about the rate at a different price.
+  const quotedPrice = Number(row.price);
   const vatBasis = flags.length
     ? flags[0]
       ? "INCLUDED"
@@ -116,6 +120,11 @@ function evidenceFromResponse(payload, scope, now = Date.now()) {
     merchantSku: scope.merchantSku,
     hbSku: scope.hbSku,
     rate: Number(rates[0]),
+    ...(typeof row.price === "number" &&
+    Number.isFinite(quotedPrice) &&
+    quotedPrice > 0
+      ? { quotedPrice }
+      : {}),
     vatBasis,
     checkedAt: new Date(now).toISOString(),
   };

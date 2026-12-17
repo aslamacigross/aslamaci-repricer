@@ -326,6 +326,8 @@ function economicProfile({
     block("commission", "CONFLICT", "HB_R3A_COMMISSION_ID_OR_RATE");
   else if (!fresh(quote.checkedAt, now, MAX_AGE_MS))
     block("commission", "STALE", "HB_CASH_QUOTE_STALE");
+  else if (quote.quotedPrice != null && quote.quotedPrice !== listingPrice)
+    block("commission", "CONFLICT", "HB_R3A_COMMISSION_PRICE_MISMATCH");
 
   const contract = policy.contract;
   const pricing = campaignSource(listing, now);
@@ -444,6 +446,10 @@ function economicProfile({
           vatRate: contract.vatEvidence.rate,
           roundingProfile: contract.roundingProfile,
         });
+        if (quote.quotedPrice != null && minimum.price !== quote.quotedPrice) {
+          minimum = null;
+          block("minimum", "UNKNOWN", "HB_R3A_TARGET_COMMISSION_UNVERIFIED");
+        }
       } catch (error) {
         if (!error.code) throw error;
         block("minimum", "UNKNOWN", error.code);

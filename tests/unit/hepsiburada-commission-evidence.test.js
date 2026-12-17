@@ -105,7 +105,7 @@ test("duplicate and conflicting rows are not silently resolved", () => {
     code: "HB_FLOOR_COMMISSION_AMBIGUOUS",
   });
   const r = row();
-  r.commission_rate = 20;
+  r.rate = 20;
   assert.throws(() => evidenceFromResponse([r], scope, now), {
     code: "HB_FLOOR_COMMISSION_UNVERIFIED",
   });
@@ -186,11 +186,29 @@ test("strict reader only uses an exact SKU merchant-scoped GET; no pricing POST"
   const calls = [];
   api.request = async (url, options) => {
     calls.push({ url, options });
-    return [row()];
+    // Redacted production shape from the authenticated commission endpoint.
+    return {
+      commissions: [
+        {
+          listingId: "redacted",
+          hepsiburadaSku: scope.hbSku,
+          merchantSku: scope.merchantSku,
+          rate: 17,
+          price: 771.55,
+          pricings: [],
+        },
+      ],
+    };
   };
   try {
     const e = await api.readCommissionForPrice(scope);
     assert.equal(e.source, "HEPSIBURADA_COMMISSION_API");
+    assert.equal(e.rate, 17);
+    assert.equal(e.quotedPrice, 771.55);
+    assert.equal(e.vatBasis, "UNKNOWN");
+    assert.throws(() => verify(e, product, Date.parse(e.checkedAt)), {
+      code: "HB_FLOOR_COMMISSION_VAT_UNVERIFIED",
+    });
     assert.equal(calls.length, 1);
     assert.ok(
       calls[0].url.includes(

@@ -282,6 +282,34 @@ test(
 );
 
 test(
+  "a rate quoted for the current listing cannot establish a different-price commission rate",
+  pg,
+  async () => {
+    const providerQuote = quote;
+    quote = () => ({ ...providerQuote(), quotedPrice: 730 });
+    const [conflict] = await service().collect([scope]);
+    assert.equal(conflict.state, "CONFLICT");
+    assert.equal(conflict.comparison, null);
+    assert.ok(
+      conflict.blockers.some(
+        (b) => b.code === "HB_R3A_COMMISSION_PRICE_MISMATCH",
+      ),
+    );
+
+    quote = () => ({ ...providerQuote(), quotedPrice: 729.99 });
+    const [observed] = await service().collect([scope]);
+    assert.equal(observed.comparison.contribution, 18.68);
+    assert.equal(observed.comparison.minimum, null);
+    assert.ok(
+      observed.blockers.some(
+        (b) => b.code === "HB_R3A_TARGET_COMMISSION_UNVERIFIED",
+      ),
+    );
+    assert.equal(observed.pricingAuthorized, false);
+  },
+);
+
+test(
   "cached evidence expires at the earliest observation and invalidates on current cost or policy changes",
   pg,
   async () => {

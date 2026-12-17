@@ -55,38 +55,84 @@ serialization çakışması kontrolü eşzamanlı yazıcının profilini korur.
 bütünlüğünü ve expiry'yi yeniden kontrol eder. Geçersiz profilin karşılaştırması
 bastırılır. Toplama kaydı ve readback hiçbir zaman dispatch yetkisi üretmez.
 
+## Canlı komisyon yanıtı
+
+18 Aralık 2026 02:41–02:45 TSİ kontrolünde
+`GET /commissions/merchantid/{merchantId}?skuList={hbSku}` çağrısı mevcut
+Basic Auth ve entegratör User-Agent ile HTTP 200 döndürdü. Merchant ID
+satıcı hesabını, `merchantSku` satıcı stok kimliğini ve
+`hepsiburadaSku` HB listing kimliğini bağlar. Gerçek `commissions`
+satırında `rate: 17`, ilanla eşleşen `price` ve `pricings: []` vardı.
+Sıkı parser `rate` alanını okumadığı için ERP'nin 409
+`HB_FLOOR_COMMISSION_UNVERIFIED` hatası oluşuyordu.
+
+Düzeltilmiş parser altı exact SKU'da mevcut fiyatındaki %17 oranı okudu.
+Yanıtta komisyon KDV alanı yoktu. `pricings: []` yalnız bu GET'lerde
+pricing satırı dönmediğini gösterir. Panel kampanyası, indirim finansmanı,
+matrah, avantajlı oran veya fiyat kademelerinin kapsamı bu gözlemle
+doğrulanmaz. Aynı SKU için fiyat değişirse R3A güncel ilan ile teklif
+fiyatını eşleştirir. Farklı hedef fiyatta geçerli oran bilinmiyorsa
+minimum UNKNOWN kalır. Sabit oranla hesaplanan değer bu durumda yalnız
+senaryodur. Eski Harras 43,50 → 18,68 TL örneği tarihsel regresyon
+fixture'ı olarak korunur.
+[HB listeleme ve komisyon kılavuzu](https://developers.hepsiburada.com/tr/companies/hepsiburada?category=baslangic&op=Listing+Bilgilerini+Sorgulama&product=listeleme&version=v1&view=endpoint)
+
 ## Pilot ve R3B geçişi
 
-7 Aralık 2026 00:04 TSİ civarında exact üç SKU için ilan GET ve ERP SELECT
-yapıldı. İlanlar eşleşti. Üç authenticated komisyon isteği
-`HB_FLOOR_COMMISSION_UNVERIFIED` döndürdü. ERP %17, provider tarafından
-doğrulanmış güncel oran olarak kullanılmadı. Üç ilanda da `pricings` boştu.
-Bu gözlem, kampanya panelinin kapsamı ile matrahı doğrulamaz.
+Üç önceki SKU ve üç alternatif için authenticated ilan/komisyon ile ERP
+maliyet ve aksiyon kayıtları okundu. Bergamot SKU stok 0 ve satılamaz.
+Daycare Tropikal x2 öne çıkan adaydır. Aktif ilanı, exact eşleşmesi, tek
+reçetesi ve taze tedarik fiyatı vardır. Kontrolde açık fiyat aksiyonu 0.
+File Market'in 3 adet sipariş üst sınırı, bölgeye teslim edilebilir 2
+adet stoğu doğrulamaz.
 
-| Pilot | HB SKU | GET ilanı | ERP reçete maliyeti | Eksik kanıt |
-| --- | --- | ---: | ---: | --- |
-| HARRASCEYLON2 | HBCV0000H9KXKJ | 729,99 TL | 450 TL, 2 adet | Authenticated komisyon, SKU kampanya/matrah ve güncel gider profili, alınabilir tedarik teklifi |
-| 8695471124202 | ZYULKER0182203 | 499 TL | 310 TL, 1 adet | Authenticated komisyon, kampanya/matrah, güncel gider ve bölge/adet bazlı tedarik |
-| OBACAYEARLGREYDEMLİKPOSET | HBCV0000GH0UCP | 498,99 TL | 300 TL, 4 adet | Authenticated komisyon, kampanya/matrah, güncel gider ve bölge/adet bazlı tedarik |
+Aşağıdaki nakit hesapları %20 komisyon KDV'sinin ilan fiyatı matrahına
+eklenmesini, satıcı payı ile başka gider bulunmamasını ve %17 oranının
+hedef fiyatta değişmemesini varsayar. Mevcut tarife ve hedef fiyatın kargo
+baremi hesaplandı. Tutarlar TL'dir.
 
-Üç SKU'da ilgili sorguda açık fiyat aksiyonu yoktu. ERP 94,20 TL kargo,
-5 TL ambalaj, 13,19 TL hizmet ve 50 TL hedef kaydetmişti. Bunlar
-24 saatlik gider onayının yerine geçmez. Eski Harras senaryosundaki
-729,99 TL, 73 TL HB desteği, %17 net komisyon, 148,92 TL brüt komisyon
-ve 43,50 TL → 18,68 TL katkı farkı regresyon fixture'ıdır.
+| Merchant SKU / HB SKU | İlan / stok | Eski → senaryo katkı | Eski → senaryo minimum | Hedef kargo |
+| --- | ---: | ---: | ---: | ---: |
+| HARRASCEYLON2 / HBCV0000H9KXKJ | 771,55 / 1996 | 50,00 → 23,77 | 771,55 → 804,51 | 94,20 |
+| 8695471124202 / ZYULKER0182203 | 499,00 / 0 | −8,22 → −25,19 | 569,14 → 593,46 | 94,20 |
+| OBACAYEARLGREYDEMLİKPOSET / HBCV0000GH0UCP | 498,99 / 20000 | 1,77 → −15,20 | 557,10 → 580,89 | 94,20 |
+| TYBV9OL6JHWP3NPW75 / HBCV000064ILCO | 668,99 / 20000 | 124,87 → 102,12 | 578,78 → 603,51 | 94,20 |
+| TYBU1CCWM847BYOQ14 / HBCV00009CEP83 | 398,99 / 19996 | 76,57 → 63,00 | 366,98 → 382,65 | 86,40 |
+| TYBZYD61EOYRYN1O97 / HBCV0000CB7D7N | 649,05 / 20000 | 108,32 → 86,25 | 578,78 → 603,51 | 94,20 |
 
-R3B için bir SKU'da exact kimliği, tarihli KDV sözleşmesini, güncel
-authenticated komisyonu, kampanya finansmanı ve matrahı, alınabilir miktarı
-ve giderleri tamamla. Sağlayıcıdan elde edilemeyen alanı exact tarihli ve
-kaynaklı belgeyle doğrula. Yayın adayı ve gate/receipt mutabakatı kabul
-edildikten sonra ayrı kullanıcı onayıyla tek SKU SHADOW çalıştırılabilir.
-CASH legacy fiyatlandırması SHADOW sırasında aynı kalır ve R3A profili
-dispatch için kullanılmaz. SHADOW kabulü güncel ve UNKNOWN kapsamının
-raporlanmasını, eski/yeni farkın ve kargo bareminin açıklanmasını ve expiry
-sonrası karşılaştırmanın kapanmasını gerektirir. ENFORCE ayrı faz ve onaydır.
+Daycare Tropikal'de ERP Buybox fiyat referansı 535,19 TL ile her iki
+minimumun altında. Bu referans hedef olarak önerilmez. Harras'ta koşullu
+taban 804,51 TL'ye yükseliyor ve güncel ilan bu tabanın altında kalıyor.
+Gerçek karar için yeni hedefte komisyon, finansman ve geçerli kargo
+baremi yeniden doğrulanmalıdır.
 
-Katalog ölçeği için mevcut authenticated GET'leri ve onaylı SKU bazlı
-kanıt kaynaklarını artımlı yenile. Çok worker'lı yenileme için ortak bütçe
-ve ownership kullan, kapsam/yaş dağılımını ölç, komisyon ve maliyet değişiminde
-yenilemeyi önceliklendir. Kampanya veya satın alınabilir miktar için güvenilir
-kaynak yoksa kapsama oranında UNKNOWN göster.
+**R3B NO-GO.** Daycare Tropikal için mağazaya ait yürürlükteki
+komisyon/KDV ve matrah belgesi ile SKU'nun kampanya hariç durumu veya
+kampanya fiyatı, finansmanı, tarih ve avantajlı oran kademelerini gösteren
+panel raporu gerekir. Aynı SKU için teslimat bölgesinde 2 adedin
+satın alınabilirliği ve güncel gider profili de doğrulanmalıdır.
+Belgeler doğrulanırsa ayrı kullanıcı onayıyla tek SKU SHADOW
+karşılaştırması açılabilir. R3A ve SHADOW yeni fiyat gönderim yetkisi vermez.
+CASH legacy fiyatlandırmasının çalışma durumu ayrı izlenir.
+
+## Katalog ölçeğinde kanıt toplama
+
+1. Authenticated listing taramasını mevcut merchant kapsamıyla sürdür.
+   Komisyon GET'lerini en fazla 50 HB SKU ile grupla. Satırları exact
+   merchant SKU/HB SKU, gözlenen fiyat ve zamana bağla. Fiyat, kampanya,
+   kategori veya sözleşme değişiminde ilgili kanıtı yenile. Belgelenen
+   limit altında ortak merchant bütçesi, cooldown ve jitter kullan.
+2. İş Ortağım panelindeki şirket ve kategori tarife/sözleşmesi ile
+   avantajlı komisyon, kampanya kapsamı ve finansman belgelerini sürümle.
+   Erişim varsa sağlayıcının resmî Excel/CSV dışa aktarımını kullan.
+   Toplu doğrulanabilir dosyada merchant, exact SKU veya doğrulanmış
+   kategori, geçerlilik, fiyat sınırları ve finansör alanları bulunmalı.
+   Eksik veya çakışan satır UNKNOWN kalır. Bu kontrolde panel login
+   ekranına yönlendirdi ve mağazaya özel dışa aktarma doğrulanamadı.
+3. Hesap hareketi, komisyon faturası ve sipariş satırı
+   settlement mutabakatında kullanılabilir. Geçmiş işlemin gerçek kesintisi,
+   hedef fiyatın gelecekteki tarifesinin kanıtı sayılmaz. Tedarik teklifi,
+   bölge ve satın alınabilir miktar ile ayrı eşleşir.
+
+[HB tarife ve satıcı bilgileri](https://www.hepsiburada.com/nasil-online-satis-yapilir)
+[HB sipariş ve kesinti alanları](https://developers.hepsiburada.com/tr/companies/hepsiburada?category=baslangic&guide=siparis-entegrasyonu-onemli-bilgiler&product=siparis-olusturma-entegrasyonu&version=v1.0&view=guide)
