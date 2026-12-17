@@ -1,7 +1,10 @@
 # ERP 3.0 yedek ve yayın politikası önerisi
 
-**Onay bekliyor.** Yürürlükteki Master Rules, her canlı yayın öncesinde taze
-ve tutarlı şifreli yedek gerektirir. Bu öneri mevcut kuralı değiştirmez.
+Yayın karar matrisi ve kesintide devam kuralları onaylandı ve ana yayın
+belgelerine işlendi. R6 mimarisi, maliyet aralığı ve işletim hedefleri
+kontrollü pilotta doğrulanacak adaylardır.
+[Yayın kuralları](../DEPLOYMENT.md#risk-bazlı-yedek-kararı)
+[Operasyon runbook'u](../RUNBOOK.md#yayın-hazırlığı-ve-kesintide-devam)
 
 ## Ölçüm
 
@@ -66,12 +69,12 @@ kaynakları ayrıca ölçülmelidir.
 [Railway PostgreSQL PITR](https://docs.railway.com/volumes/point-in-time-recovery)
 [Railway bucket billing](https://docs.railway.com/storage-buckets/billing)
 
-## Yayın karar matrisi
+## Onaylı yayın karar matrisi
 
-| İşlem | Önerilen yedek kararı |
+| İşlem | Yedek kararı |
 | --- | --- |
 | Lokal geliştirme, disposable DB, canlı salt okunur kontrol | Yeni backup gerekmez. |
-| Şema değişikliği ve geri döndürülemez yazım bulunmayan yayın | Kullanıcı kuralı onaylarsa son doğrulanmış arşiv en çok 24 saatlik, arşiv erişilebilir, ref geri dönüşü şema/işlem/receipt durumu ile uyumlu, pending migration sıfır ve kayıp RPO içinde ise kullanılabilir. Aksi durumda taze yedek. |
+| Şema değişikliği ve geri döndürülemez yazım bulunmayan yayın | Düşük riskli yayında en çok 24 saatlik doğrulanmış arşiv erişilebilir, rollback şema/işlem/receipt durumu ile uyumlu, pending migration sıfır ve kayıp RPO içindeyse mevcut yedek kullanılabilir. Geri dönüş veya RPO koşulu sağlanmıyorsa NO-GO. |
 | Migration, toplu dönüşüm veya silme, geri döndürülemez kritik yazım | Diğer preflight kontrolleri geçtikten sonra taze tutarlı şifreli backup, manifest/ToC/tam decode, geçerli restore yöntemi şart. |
 | Güvenli geri dönüş kanıtı eksik veya RPO aşılıyor | Yedek/restore kanıtı tamamlanana kadar NO-GO. Fiyat provider'ında uygulanmış bir işlemi DB restore geri almaz. |
 

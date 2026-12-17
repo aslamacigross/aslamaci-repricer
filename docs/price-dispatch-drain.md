@@ -42,7 +42,17 @@ aksiyonuna status değişikliği ya da ikinci gönderim yapmaz. Makbuz, audit bo
 yeni SENDING ve provider sonucu belirsizliği ayrıca kontrol edilir. Tek başına
 `quiescent` provider kabulü veya uygulanan fiyat anlamına gelmez.
 
-## R1 ilk geçiş — ayrı canlı operasyon onayı
+## Release hazırlığı
+
+Gate kapatılmadan önce risk bazlı yedek kararı, tüm uzun kontroller, operatör
+erişimi, exact komutlar, bakım süresi ve resume checkpoint'i hazır olmalıdır.
+Yeterli bakım süresi veya güvenli operatör devri yoksa gate kapatılmaz.
+Gate açma kararı güncel worker, ticket ve receipt kanıtına dayanır. Bakım
+süresi dolduğunda otomatik gate açma yapılmaz.
+[Yedek kararı](../DEPLOYMENT.md#risk-bazlı-yedek-kararı)
+[Kesintide devam](../RUNBOOK.md#yayın-hazırlığı-ve-kesintide-devam)
+
+## Tarihsel R1 ilk geçiş — ayrı canlı operasyon onayı
 
 Eski worker iki fiyat job'ını advisory lock altında çalıştırır. Manuel apply
 ve iki otomatik executor, provider POST öncesinde aynı DB'de aksiyonu

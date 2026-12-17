@@ -12,9 +12,9 @@ Tek Railway servisi kullanılır. Build sırasında React derlenir, runtime sır
   exact pin alanını içerir. Production ve `release/production` ayrıdır.
 - Exact kaynak, test manifesti, FF ancestry, etkin Railway ayarları, ortam
   izolasyonu, sağlık, staged değişiklikler, migration ledger ve operasyonel
-  engeller kontrol edilir. Pahalı taze şifreli yedek yalnız bütün preflight
-  kontrolleri geçtikten sonra başlatılır. Yedek doğrulanmadan geliştirilmiş
-  aday canlıya alınmaz.
+  engeller kontrol edilir. Yeni yedek gerekiyorsa yalnız bütün preflight
+  kontrolleri geçtikten sonra alınır. Yayın kararı aşağıdaki risk tablosuna
+  göre kaydedilir.
 - Migration, runtime restart döngüsünden ayrı ve yetkili tek pre-deploy
   aktörüyle çalışır. Yeni migration eklenirken pre-deploy ledger ve runtime
   şema doğrulaması birlikte güncellenir. Runner kilidi pending kontrolünden
@@ -26,6 +26,26 @@ Tek Railway servisi kullanılır. Build sırasında React derlenir, runtime sır
 - Fiyatlı yayınlarda [kalıcı gate ve dispatch mutabakatı](docs/price-dispatch-drain.md)
   uygulanır. Eski worker kaldırılmadan veya yeni belirsiz gönderim varsa
   normal fiyat gönderimine dönülmez.
+
+## Risk bazlı yedek kararı
+
+| İşlem | Yayın şartı |
+| --- | --- |
+| Lokal geliştirme, test ve salt okunur kontrol | Yedek gerekmez. |
+| Şema değişikliği ve geri döndürülemez yazım içermeyen düşük riskli yayın | En çok 24 saatlik doğrulanmış ve erişilebilir yedek, işleme uygun RPO ve kanıtlanmış güvenli rollback varsa mevcut yedek kullanılabilir. Şema ve receipt uyumu ile sıfır pending migration doğrulanır. |
+| Kritik migration, toplu veri dönüşümü, silme veya geri döndürülemez yazım | Taze, tutarlı ve doğrulanmış şifreli yedek şart. Snapshot zamanı, manifest, SHA256, arşiv bütünlüğü ve geçerli geri yükleme yolu kaydedilir. |
+| RPO aşılmış veya geri dönüş kanıtı yetersiz | NO-GO. Eksik yedek veya geri dönüş kanıtı giderilmeden yayın yapılmaz. |
+
+24 saat, tutarlı DB snapshot zamanından yayın anına kadar ölçülür. Uygun iş RPO'su daha kısaysa o süre uygulanır.
+DB restore, sağlayıcı tarafından uygulanmış fiyatı geri almaz. Geri dönüş
+kararında provider receipt ve fiyat mutabakatı ayrıca değerlendirilir.
+
+R6 için tercih edilen aday günlük Railway incremental ve haftalık bağımsız
+AES-256 lokal yedektir. Sıkıştırmayı sağlayıcı tarafında yapıp yalnız
+sıkıştırılmış dump'ı aktarma seçeneği korunur. Tahmin 6,34–13,96 USD/ay.
+Native snapshot tutarlılığı, gerçek depolama maliyeti, retention, RPO ve
+uçtan uca RTO kontrollü pilotta doğrulandıktan sonra ayrı onayla
+etkinleştirilir. [Maliyet ve pilot ayrıntıları](docs/backup-policy-proposal.md)
 
 ## Tarihsel V2 Preview Sırası
 

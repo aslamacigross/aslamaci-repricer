@@ -67,6 +67,26 @@ Panel açılamıyorsa DB'de `system_settings` içindeki `global_dry_run=true`, `
 - Credential olmayan platform joblarının `SKIPPED_CREDENTIALS_MISSING` olması
   beklenen güvenli durumdur; sistem arızası sayılmaz.
 
+## Yayın hazırlığı ve kesintide devam
+
+1. Build/test, exact SHA, altyapı ve migration preflight, provider
+   mutabakatı, gerekiyorsa şifreli yedek ve kullanıcı onayı gate açıkken
+   tamamlanır. Mevcut yedeği kullanma kararı için snapshot yaşı, doğrulama,
+   RPO, rollback ve provider receipt kanıtı checkpoint'e kaydedilir.
+   [Risk bazlı yedek kararı](DEPLOYMENT.md#risk-bazlı-yedek-kararı)
+2. Gate kapatılmadan önce operatör erişimi, exact komutlar, Railway pin,
+   kaldığı yerden devam komutları ve bakım yetkisinin TSİ bitiş saati
+   hazırlanır. Kullanım limiti veya kalan süre güvenli kapanışı şüpheli
+   kılıyorsa gate kapatılmaz.
+3. Her aşamada TSİ zaman, exact SHA/deployment, worker, gate/ticket/handler,
+   advisory lock, receipt/audit debt, dış upload teyidi, ledger ve kalan
+   adımlar kaydedilir. Operatör salt okunur `gate status` ile gerçek durumu
+   okuyabilir. [Gate ve dispatch prosedürü](docs/price-dispatch-drain.md)
+4. Kesintide son checkpoint'ten başla. Süre dolduysa kalan işlem için dar
+   kapsamlı resume yetkisi gerekir. Gate, canlı SHA, worker, ledger ve
+   makbuzları yeniden doğrula. Güvenli açma koşulları sağlandığında yalnız
+   yetkili kalan adımları tamamla. Gate süre dolumuyla otomatik açılmaz.
+
 ## Railway Eski Committe Kalırsa
 
 - Authoritative `preview-v2` environment, ERP service ve exact SHA pin'ini

@@ -1,6 +1,6 @@
 # Implementation Status
 
-Son güncelleme: 2026-12-07 (Europe/Istanbul)
+Son güncelleme: 2026-12-18 (Europe/Istanbul)
 
 ## ERP 3.0 Release Train — 6 Aralık 2026
 
@@ -17,7 +17,7 @@ Lokal hazırlık bağımsız yürüyebilir.
 | R2A Single Migrator | Tek migration aktörü ve R1 uyumluluğu | Exact `e8f447f` | Gerçek PG 239, backend 1019, frontend 101 ve canlı kabul geçti | **LIVE ACCEPTED** | R2A kabulünde 042/44 ve sıfır pending. Eski R1 kaldırıldı | R2B yayını tamamlandı |
 | R2B HB 044 | Tek aktörle kontrollü 044/45, nullable şema, CASH OFF | Exact `3a43bd8` | Önceki 244 PG / 1023 backend / 101 frontend ve hedefli 6 + 5 korundu. Canlı şema ve UI doğrulandı | **LIVE ACCEPTED** | 044/45, sıfır pending, CASH OFF, AES-256 yedek, gate açık, TY/HB doğal job başarılı | R4A yayını tamamlandı |
 | R4A HB 429 backpressure | Merchant kapasitesi, güvenli bekleme ve yeniden doğrulama | Exact `03bda1e` | Gerçek PG 225, odaklı backend 52, frontend 57 ve lint/build geçti | **LIVE ACCEPTED** | 044/45, sıfır pending, gate açık, beş doğal HB upload ve listing doğrulandı, yeni UNKNOWN/audit debt yok | R3A Economic Evidence Engine ve yedek maliyeti değerlendirmesi |
-| R3A HB ekonomik kanıt | Exact SKU kanıtı, süreli profil, güvenli cache ve nakit katkı karşılaştırması | İzole R3A adayı | Gerçek PG, odaklı backend ve OFF regresyonları geçti | CASH OFF | Üç pilotta authenticated komisyon, güncel kampanya/matrah, gider veya miktar kanıtı eksik | [Kanıtı tamamla ve ayrı R3B SHADOW onayı al](docs/hepsiburada-economic-evidence.md) |
+| R3A HB ekonomik kanıt | Exact SKU kanıtı, süreli profil, güvenli cache ve nakit katkı karşılaştırması | İzole R3A adayı | Gerçek PG, odaklı backend ve OFF regresyonları geçti | CASH OFF | Altı SKU için mevcut fiyat komisyonu doğrulandı. Pilot için komisyon KDV/avantaj koşulları, kampanya/matrah, gider ve alınabilir miktar kanıtı açık | [Kanıtı tamamla ve ayrı R3B SHADOW onayı al](docs/hepsiburada-economic-evidence.md) |
 | R4 kalan fiyat uyumu / recovery | Güncel fiyatla güvenli tekrar değerlendirme ve tarihsel makbuz mutabakatı | Drift kısmi `1587218`; recovery taslak `3965f8c` | Birleşik drift/recovery kabulü açık | Bekliyor | R1 gate ve güncel canonical | SKU drift ve makbuzsuz recovery ayrı işler |
 | R5 Gratis / Finance / Rossmann / Repricer V3 | Üyelik ve stok dışı eşleştirme, finans kohortu, izinli Rossmann veri erişimi ve V3 kabulü | Bağımsız kapanış işleri açık | Birleşik kabul açık | Bekliyor | Dış veri erişimi ve R4 güvenlikleri | Yalnız doğrulanabilir işleri kapat, erişim istisnasını ayrı onaya sun |
 | R6 ERP 3.0 kabulü | Birleşik iş akışı kabulü, günlük şifreli yedek ve geri dönüş kanıtı, sürüm yayını | Kapanış adayı bekliyor | Uçtan uca kabul açık | Bekliyor | R1–R5 ve kalıcı günlük yedek otomasyonu | Birleşik sürüm adayını doğrula, onayla ve yayınla |
@@ -28,10 +28,14 @@ doğrulaması yapıyor ve startup migration kapalı. Normal Railway restart
 ON_FAILURE / 3, drain 60 sn. HB CASH ve Floor Recovery kapalı.
 
 21 Kasım AES-256 lokal yedeği ve başarılı restore provası kabul kanıtıdır.
-Her canlı yayın öncesi taze ve tutarlı şifreli yedek alınır. 37,88 GB depolama
-ölçümü ayrı optimizasyon işidir. Retention ve veri temizliği R1'e dahil değildir.
-[Risk bazlı yedek ve kesinti prosedürü taslağı](docs/backup-policy-proposal.md)
-onay bekliyor.
+Onaylı yayın kuralı düşük riskli, şema değişmeyen yayınlarda doğrulanmış
+24 saatlik yedeğe yalnız RPO ve güvenli rollback kanıtıyla izin verir. Kritik
+yazım ve migration için taze doğrulanmış şifreli yedek gerekir. R6 adayı
+günlük Railway incremental ve haftalık bağımsız AES-256 arşivdir. Tutarlılık,
+maliyet, retention, RPO ve uçtan uca RTO için kontrollü pilot bekleniyor.
+37,88 GB depolama ölçümü ayrı optimizasyon işidir.
+[Yayın kuralları](DEPLOYMENT.md#risk-bazlı-yedek-kararı)
+[Kesintide devam](RUNBOOK.md#yayın-hazırlığı-ve-kesintide-devam)
 
 ## Onaylı stratejik yol haritası — 19 Kasım 2026
 
