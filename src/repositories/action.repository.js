@@ -1,3 +1,9 @@
+const {
+  describeRecoveryStatus,
+  rejectGenericReconciliation,
+  requireWriteResult,
+} = require("../domain/action-recovery-status");
+
 function nextLearningRecommendation(item) {
   if (!item) return "Henüz öğrenme verisi yok; sonuç kontrolleri bekleniyor.";
   if (item.paused)
@@ -83,7 +89,7 @@ class ActionRepository {
          LIMIT $${params.length - 1} OFFSET $${params.length}`,
         params,
       )
-    ).rows;
+    ).rows.map(describeRecoveryStatus);
   }
 
   async count(filters = {}) {
@@ -99,9 +105,10 @@ class ActionRepository {
   }
 
   async get(id, client = this.db) {
-    return (
-      await client.query("SELECT * FROM repricer_actions WHERE id=$1", [id])
-    ).rows[0];
+    return describeRecoveryStatus(
+      (await client.query("SELECT * FROM repricer_actions WHERE id=$1", [id]))
+        .rows[0],
+    );
   }
 
   async findOpen(
@@ -253,43 +260,43 @@ class ActionRepository {
 
   async #insert(input, client, returnExisting) {
     const conflict = returnExisting
-      ? "DO UPDATE SET updated_at=repricer_actions.updated_at"
+      ? "DO UPDATE SET updated_at=repricer_actions.updated_at WHERE repricer_actions.status<>'RECONCILED_UNKNOWN'"
       : "DO NOTHING";
-    return (
-      await client.query(
-        `INSERT INTO repricer_actions(
+    rejectGenericReconciliation(input.status);
+    const result = await client.query(
+      `INSERT INTO repricer_actions(
         marketplace,barcode,product_name,old_price,proposed_price,action,strategy,reason,status,source,
         idempotency_key,min_price,buybox_before,rank_before,second_price,third_price,expected_profit,
         expected_margin,safety_checks,expires_at,net_profit_before,target_rank,reverts_action_id
        ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19::jsonb,$20,$21,$22,$23)
        ON CONFLICT(idempotency_key) ${conflict} RETURNING *`,
-        [
-          input.marketplace || "TRENDYOL",
-          input.barcode,
-          input.product_name,
-          input.old_price,
-          input.proposed_price,
-          input.action,
-          input.strategy,
-          input.reason,
-          input.status || "PENDING",
-          input.source || "WEB",
-          input.idempotency_key,
-          input.min_price,
-          input.buybox_before,
-          input.rank_before,
-          input.second_price,
-          input.third_price,
-          input.expected_profit,
-          input.expected_margin,
-          JSON.stringify(input.safety_checks || {}),
-          input.expires_at,
-          input.net_profit_before,
-          input.target_rank,
-          input.reverts_action_id || null,
-        ],
-      )
-    ).rows[0];
+      [
+        input.marketplace || "TRENDYOL",
+        input.barcode,
+        input.product_name,
+        input.old_price,
+        input.proposed_price,
+        input.action,
+        input.strategy,
+        input.reason,
+        input.status || "PENDING",
+        input.source || "WEB",
+        input.idempotency_key,
+        input.min_price,
+        input.buybox_before,
+        input.rank_before,
+        input.second_price,
+        input.third_price,
+        input.expected_profit,
+        input.expected_margin,
+        JSON.stringify(input.safety_checks || {}),
+        input.expires_at,
+        input.net_profit_before,
+        input.target_rank,
+        input.reverts_action_id || null,
+      ],
+    );
+    return returnExisting ? requireWriteResult(result) : result.rows[0];
   }
 
   async recordDecision(actionId, input, decision, client = this.db) {
@@ -345,14 +352,13 @@ class ActionRepository {
   }
 
   async recordMarketPreflight(id, price) {
-    return (
-      await this.db.query(
-        `UPDATE repricer_actions SET market_price_before=$2,
+    const result = await this.db.query(
+      `UPDATE repricer_actions SET market_price_before=$2,
          market_price_checked_at=NOW(),
-         updated_at=NOW() WHERE id=$1 RETURNING *`,
-        [id, price],
-      )
-    ).rows[0];
+         updated_at=NOW() WHERE id=$1 AND status<>'RECONCILED_UNKNOWN' RETURNING *`,
+      [id, price],
+    );
+    return requireWriteResult(result);
   }
 
   async confirmApplied(id, { marketProduct, batchResponse, expectedBatchId }) {
@@ -530,6 +536,14 @@ class ActionRepository {
 
   async recordOutcome(action, outcome) {
     return this.withTransaction(async (client) => {
+      // A result worker may hold a stale snapshot from before reconciliation.
+      // Keep the terminal guard and all outcome writes under the same row lock.
+      requireWriteResult(
+        await client.query(
+          "SELECT id FROM repricer_actions WHERE id=$1 AND status<>'RECONCILED_UNKNOWN' FOR UPDATE",
+          [action.id],
+        ),
+      );
       const values = [
         action.id,
         action.rank_before,
@@ -690,26 +704,30 @@ class ActionRepository {
   }
 
   async updateStatus(id, status, fields = {}, client = this.db) {
-    return (
-      await client.query(
-        `UPDATE repricer_actions SET status=$2, approved_by=COALESCE($3,approved_by),
+    rejectGenericReconciliation(status);
+    const result = await client.query(
+      `UPDATE repricer_actions SET status=$2, approved_by=COALESCE($3,approved_by),
        approved_at=CASE WHEN $2='APPROVED' THEN NOW() ELSE approved_at END,
        sent_at=CASE WHEN $2 IN('SENT','AWAITING_RESULT') THEN NOW() ELSE sent_at END,
        applied_price=COALESCE($4,applied_price), batch_id=COALESCE($5,batch_id),
        api_response=COALESCE($6::jsonb,api_response), error=COALESCE($7,error),updated_at=NOW()
-       WHERE id=$1 AND ($8::text IS NULL OR status=$8) RETURNING *`,
-        [
-          id,
-          status,
-          fields.actor || null,
-          fields.appliedPrice || null,
-          fields.batchId || null,
-          fields.apiResponse ? JSON.stringify(fields.apiResponse) : null,
-          fields.error || null,
-          fields.expectedStatus || null,
-        ],
-      )
-    ).rows[0];
+       WHERE id=$1 AND status<>'RECONCILED_UNKNOWN' AND ($8::text IS NULL OR status=$8) RETURNING *`,
+      [
+        id,
+        status,
+        fields.actor || null,
+        fields.appliedPrice || null,
+        fields.batchId || null,
+        fields.apiResponse ? JSON.stringify(fields.apiResponse) : null,
+        fields.error || null,
+        fields.expectedStatus || null,
+      ],
+    );
+    if (!result.rowCount && fields.expectedStatus) {
+      const current = await this.get(id, client);
+      if (current?.status !== "RECONCILED_UNKNOWN") return undefined;
+    }
+    return requireWriteResult(result);
   }
 
   async markReverted(actionId, reversalActionId, client = this.db) {

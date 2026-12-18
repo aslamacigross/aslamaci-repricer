@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import recoveryStatus from "../../../shared/sending-recovery-status.json";
 import {
   CartesianGrid,
   Legend,
@@ -1067,7 +1068,9 @@ function Actions({ notify, marketplace }) {
       label: "Durum",
       render: (r) => (
         <Badge tone={toneFor(r.display_status || r.status)}>
-          {r.display_status || r.status}
+          {(r.display_status || r.status) === recoveryStatus.status
+            ? recoveryStatus.label
+            : r.display_status || r.status}
         </Badge>
       ),
     },
@@ -1079,6 +1082,12 @@ function Actions({ notify, marketplace }) {
       label: "Hata",
       render: (r) => {
         const detail =
+          (r.status === "SENDING" &&
+          (r.api_response?.dispatch?.outcome === "UNKNOWN" || !r.batch_id)
+            ? "Makbuz doğrulanmadı. Aynı SKU korumada. Sağlayıcı ve kayıt mutabakatı gerekli."
+            : r.status === "AWAITING_RESULT" && r.batch_id
+              ? "Makbuz kayıtlı. Sağlayıcı doğrulaması bekleniyor."
+              : null) ||
           r.error ||
           r.verification_error ||
           (r.api_response?.safety?.failures || [])
@@ -1158,6 +1167,7 @@ function Actions({ notify, marketplace }) {
             "REJECTED",
             "EXPIRED",
             "REVERTED",
+            recoveryStatus.status,
           ].map((x) => (
             <option key={x}>{x}</option>
           ))}

@@ -34,6 +34,7 @@ export function Badge({ children, tone = "neutral" }) {
 }
 export function toneFor(value) {
   const t = String(value ?? "").toLowerCase();
+  if (t === "reconciled_unknown") return "warning";
   if (
     /tamam|complete|success|buybox bizde|sent|approved|evet|won|kept|achieved/.test(
       t,

@@ -23,7 +23,11 @@ const {
 } = require("./services/hepsiburada-upload-backpressure.service");
 const { ActionService } = require("./services/action.service");
 const {
+  SendingRecoveryService,
+} = require("./services/sending-recovery.service");
+const {
   HepsiburadaActionService,
+  listingPrice,
 } = require("./services/hepsiburada-action.service");
 const {
   HepsiburadaAutoRepricerService,
@@ -190,6 +194,23 @@ function createContainer(overrides = {}) {
   costEngine.hbCashEconomy = hbCashEconomy;
   if (repricer.hbFloorRecovery)
     repricer.hbFloorRecovery.hbCashEconomy = hbCashEconomy;
+  const sendingRecovery =
+    overrides.sendingRecovery ||
+    new SendingRecoveryService({
+      db,
+      readMarketPrice: async (marketplace, product) => {
+        if (marketplace === "TRENDYOL") {
+          const listing = await trendyol.getProductByBarcode(product.barcode);
+          return listing ? Number(listing.salePrice) : null;
+        }
+        const listing = await hepsiburada.readListingForPrice({
+          merchantSku: product.merchantSku || product.barcode,
+          hbSku: product.hbSku || product.marketplaceProductId,
+          requireExact: true,
+        });
+        return listing ? listingPrice(listing) : null;
+      },
+    });
   const actionService =
     overrides.actionService ||
     new ActionService({
@@ -657,6 +678,7 @@ function createContainer(overrides = {}) {
     hepsiburadaLearning,
     dispatchGate,
     jobService,
+    sendingRecovery,
   };
 }
 module.exports = { createContainer };

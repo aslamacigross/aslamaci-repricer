@@ -140,7 +140,8 @@ class DashboardRepository {
         ROUND(AVG(calculated_net_margin)::numeric,2) average_margin,
         (SELECT COUNT(*)::int FROM repricer_actions WHERE marketplace=$1 AND created_at>NOW()-INTERVAL '24 hours') actions_24h,
         (SELECT COUNT(*)::int FROM repricer_actions WHERE marketplace=$1 AND created_at>NOW()-INTERVAL '24 hours' AND status IN('SUCCESS','SENT','AWAITING_RESULT','DRY_RUN')) successful_actions_24h,
-        (SELECT COUNT(*)::int FROM repricer_actions WHERE marketplace=$1 AND created_at>NOW()-INTERVAL '24 hours' AND status='FAILED') failed_actions_24h
+        (SELECT COUNT(*)::int FROM repricer_actions WHERE marketplace=$1 AND created_at>NOW()-INTERVAL '24 hours' AND status='FAILED') failed_actions_24h,
+        (SELECT COUNT(*)::int FROM repricer_actions WHERE marketplace=$1 AND updated_at>NOW()-INTERVAL '24 hours' AND status='RECONCILED_UNKNOWN') reconciled_unknown_actions_24h
         FROM products WHERE marketplace=$1`,
         [normalizedMarketplace],
       ),
