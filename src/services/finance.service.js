@@ -1,3 +1,4 @@
+const { financeCohorts } = require("./finance-cohorts");
 const crypto = require("crypto");
 const { roundMoney } = require("../utils/numbers");
 const { selectShippingCost } = require("../domain/pricing");
@@ -1300,6 +1301,7 @@ class FinanceService {
       modernSnapshotCosts,
       coverage,
       shippingReport,
+      contribution,
     ] = await Promise.all([
       this.db.query(
         `SELECT COUNT(*) AS "order_count",
@@ -1627,6 +1629,12 @@ class FinanceService {
       ),
       this.historyCoverage(period, marketplace, range),
       this.monthlyShippingReport(period, marketplace, range),
+      financeCohorts(this.db, {
+        marketplace,
+        startDate,
+        endDate,
+        snapshotsSince: ORDER_COST_SNAPSHOT_START_DATE,
+      }),
     ]);
     const summary = orders.rows[0];
     const financial = ledger.rows[0] || {};
@@ -1684,35 +1692,7 @@ class FinanceService {
         : coverage.profitability_complete
           ? "ORDER_SNAPSHOT"
           : "PARTIAL_ORDER_SNAPSHOT";
-    const profitBeforePackaging = calculateCashProfit({
-      revenue: salesRevenue,
-      commission: commissionTotal,
-      shipping: shippingTotal,
-      serviceFee,
-      productCost,
-    });
-    const profitAfterPackaging = roundMoney(
-      profitBeforePackaging - packagingAmount,
-    );
-    const financedByBekir = roundMoney(productCost + packagingAmount);
-    const transferToBekir = roundMoney(financedByBekir + profitAfterPackaging);
-    const margin =
-      salesRevenue > 0
-        ? roundMoney((profitAfterPackaging / salesRevenue) * 100)
-        : 0;
     const insights = [];
-    if (margin < 5)
-      insights.push({
-        tone: "danger",
-        title: "Net marj düşük",
-        text: `Ambalaj sonrası operasyonel marj %${margin.toLocaleString("tr-TR")}.`,
-      });
-    if (shippingTotal > salesRevenue * 0.2)
-      insights.push({
-        tone: "warning",
-        title: "Kargo payı yüksek",
-        text: "Kargo gideri cironun %20'sini aşıyor; paket ve sepet stratejisi incelenmeli.",
-      });
     if (!transactions.rows.length)
       insights.push({
         tone: "warning",
@@ -1753,6 +1733,7 @@ class FinanceService {
       period,
       range,
       marketplace,
+      contribution,
       summary: {
         ...summary,
         sales_revenue: salesRevenue,
@@ -1771,11 +1752,14 @@ class FinanceService {
         cost_source: costSource,
         missing_cost_lines: Number(costFallback.missing_cost_lines || 0),
         packaging: packagingAmount,
-        profit_before_packaging: profitBeforePackaging,
-        profit_after_packaging: profitAfterPackaging,
-        operational_margin: margin,
-        financed_by_bekir: financedByBekir,
-        transfer_to_bekir: transferToBekir,
+        operational_profit:
+          contribution.operational_estimate.contribution_before_packaging,
+        profit_before_packaging:
+          contribution.operational_estimate.contribution_before_packaging,
+        profit_after_packaging: null,
+        operational_margin: null,
+        financed_by_bekir: null,
+        transfer_to_bekir: null,
       },
       charts: {
         daily: useFinancialSales ? ledgerDaily.rows : daily.rows,
@@ -1788,7 +1772,7 @@ class FinanceService {
       diagnostics: {
         summary: {
           formula:
-            "Net satış - komisyon - kargo - hizmet bedeli - ürün alış maliyeti - ambalaj",
+            "Gerçekleşmiş katkı kârı aynı sipariş için tahsilat ve fiilî gider kanıtı gerektirir.",
           product_cost_source: costSource,
           sales_source: useFinancialSales ? "SETTLEMENT" : "ORDER_DETAIL",
           net_sales: salesRevenue,
@@ -1805,7 +1789,7 @@ class FinanceService {
           service_fee: serviceFee,
           product_cost: productCost,
           packaging: packagingAmount,
-          profit: profitAfterPackaging,
+          profit: null,
           missing_cost_lines: Number(costFallback.missing_cost_lines || 0),
         },
         products: diagnosisProducts.rows,

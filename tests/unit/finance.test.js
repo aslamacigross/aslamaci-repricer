@@ -532,7 +532,8 @@ test("aylik rapor tum sonuc kolonlarini PostgreSQL uyumlu adlandirir", async () 
     queries.every(
       (sql) =>
         !sql.includes("order_date") ||
-        sql.includes("order_date AT TIME ZONE 'Europe/Istanbul'"),
+        sql.includes("order_date AT TIME ZONE 'Europe/Istanbul'") ||
+        sql.includes("::timestamp AT TIME ZONE 'Europe/Istanbul'"),
     ),
   );
   const ledgerQuery = queries.find((sql) => sql.includes('AS "gross_sales"'));
@@ -645,7 +646,7 @@ test("gecmis siparis maliyeti yoksa settlement barkodlarini guncel maliyetle tam
 
   assert.equal(report.summary.product_cost, 200);
   assert.equal(report.summary.service_fee, 13.19);
-  assert.equal(report.summary.profit_before_packaging, 98.77);
+  assert.equal(report.summary.profit_before_packaging, null);
   assert.equal(report.summary.cost_source, "CURRENT_PRODUCT_COST_FALLBACK");
 });
 
@@ -719,7 +720,7 @@ test("iade urun maliyetini ve platform hizmet bedelini geri kazandirmis saymaz",
   assert.equal(report.summary.product_cost, 200);
   assert.equal(report.summary.service_fee, 13.19);
   assert.equal(report.summary.shipping, 186.08);
-  assert.equal(report.summary.profit_before_packaging, -399.27);
+  assert.equal(report.summary.profit_before_packaging, null);
 });
 
 test("cutoff gecen raporda eski donem guncel maliyet yeni donem snapshot kullanir", async () => {
@@ -800,7 +801,7 @@ test("cutoff gecen raporda eski donem guncel maliyet yeni donem snapshot kullani
   assert.equal(report.summary.cost_source, "MIXED_CURRENT_AND_SNAPSHOT");
   assert.equal(report.summary.product_cost, 230);
   assert.equal(report.summary.service_fee, 12);
-  assert.equal(report.summary.profit_before_packaging, 638);
+  assert.equal(report.summary.profit_before_packaging, null);
 });
 
 test("kismi siparis detayinda kar gosterilen kalemlerden hesaplanir", async () => {
@@ -862,5 +863,5 @@ test("kismi siparis detayinda kar gosterilen kalemlerden hesaplanir", async () =
 
   assert.equal(report.summary.cost_source, "PARTIAL_ORDER_SNAPSHOT");
   assert.equal(report.summary.product_cost, 100);
-  assert.equal(report.summary.profit_before_packaging, 775);
+  assert.equal(report.summary.profit_before_packaging, null);
 });

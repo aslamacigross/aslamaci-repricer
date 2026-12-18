@@ -3,12 +3,10 @@ import {
   Banknote,
   CreditCard,
   History,
-  PackageCheck,
   RefreshCw,
   Save,
   TrendingUp,
   Truck,
-  WalletCards,
 } from "lucide-react";
 import {
   Bar,
@@ -118,25 +116,20 @@ export default function Finance({ notify, marketplace = "TRENDYOL" }) {
               hasCostDetail,
             ],
             [
-              "Operasyonel kâr",
-              report.summary.profit_after_packaging,
+              "Tahmini katkı (ambalaj öncesi)",
+              report.contribution?.operational_estimate
+                ?.contribution_before_packaging,
+              Banknote,
+              "info",
+              report.contribution?.operational_estimate
+                ?.contribution_before_packaging != null,
+            ],
+            [
+              "Gerçekleşmiş katkı kârı",
+              report.contribution?.realized?.contribution,
               Banknote,
               "success",
-              hasCostDetail,
-            ],
-            [
-              "Senin finanse ettiğin",
-              report.summary.financed_by_bekir,
-              WalletCards,
-              "warning",
-              hasCostDetail,
-            ],
-            [
-              "Sana aktarılacak",
-              report.summary.transfer_to_bekir,
-              PackageCheck,
-              "success",
-              hasCostDetail,
+              report.contribution?.realized?.contribution != null,
             ],
           ]
         : [],
@@ -329,6 +322,21 @@ export default function Finance({ notify, marketplace = "TRENDYOL" }) {
             İptal sonrası satış {money(report.summary.settlement_gross_sales)},
             iade {money(Math.abs(report.summary.settlement_returns))}, indirim
             ve kupon {money(Math.abs(report.summary.settlement_discounts))}.
+          </p>
+        </div>
+      )}
+      {report.contribution && (
+        <div className="notice notice-info">
+          <strong>Sipariş kapsamı</strong>
+          <p>
+            Hakediş satış kaydı{" "}
+            {report.contribution.settlement_observed.order_count} sipariş.
+            Sipariş detayı ile eşleşen{" "}
+            {report.contribution.order_matching.order_count}. Tahmine dahil{" "}
+            {report.contribution.operational_estimate.order_count}/
+            {report.contribution.operational_estimate.detail_order_count}. Tam
+            mutabakatlı{" "}
+            {report.contribution.realized.fully_reconciled_order_count}.
           </p>
         </div>
       )}
