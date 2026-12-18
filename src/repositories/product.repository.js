@@ -1,3 +1,4 @@
+const { blockedGratisCostSql } = require("../domain/gratis-purchasing");
 const SORT_COLUMNS = {
   name: "NULLIF(p.product_name,'')",
   price: "p.my_price",
@@ -188,10 +189,13 @@ class ProductRepository {
   async get(barcode, marketplace = "TRENDYOL", queryable = this.db) {
     return (
       await queryable.query(
-        `SELECT p.*, row_to_json(ps) AS settings, row_to_json(rl) AS learning
+        `SELECT p.*, (p.data_complete AND NOT gratis.unknown) AS data_complete,
+              CASE WHEN gratis.unknown THEN 'SUPPLIER_COST_UNKNOWN' ELSE p.data_status END AS data_status,
+              row_to_json(ps) AS settings, row_to_json(rl) AS learning
        FROM products p
        LEFT JOIN product_settings ps ON ps.marketplace=p.marketplace AND ps.barcode=p.barcode
        LEFT JOIN repricer_learning rl ON rl.marketplace=p.marketplace AND rl.barcode=p.barcode
+       CROSS JOIN LATERAL (SELECT ${blockedGratisCostSql("p")} AS unknown) gratis
        WHERE p.marketplace=$1 AND p.barcode=$2`,
         [marketplace, barcode],
       )
@@ -387,7 +391,7 @@ class ProductRepository {
       await this.db.query(
         `SELECT pcm.*, ci.id AS cost_item_id,ci.item_name,
               COALESCE(pcm.effective_unit_cost,ci.unit_cost) AS unit_cost,
-              ci.unit_cost AS canonical_unit_cost,ci.unit_desi,
+              ci.unit_cost AS canonical_unit_cost,ci.unit_desi,ci.price_source,
               selected.supplier_offer_id AS selected_supplier_offer_id,
               offer.product_name AS selected_supplier_product_name,
               offer.supplier_code AS selected_supplier_code,
@@ -406,7 +410,23 @@ class ProductRepository {
         [marketplace, barcode],
       )
     ).rows;
-    return { product, mappings };
+    return {
+      product,
+      mappings:
+        product.data_status === "SUPPLIER_COST_UNKNOWN"
+          ? mappings.map((row) =>
+              row.price_source === "GRATIS"
+                ? {
+                    ...row,
+                    supplier_cost_status: "UNKNOWN",
+                    unit_cost: null,
+                    effective_unit_cost: null,
+                    line_cost: null,
+                  }
+                : row,
+            )
+          : mappings,
+    };
   }
 
   async history(barcode, type, marketplace = "TRENDYOL") {

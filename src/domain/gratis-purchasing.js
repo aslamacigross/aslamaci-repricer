@@ -1,0 +1,105 @@
+const GRATIS_TERMS_KEY = "gratis_gold_platinum_terms";
+const MEMBERSHIP_TYPE = "GRATIS_GOLD_PLATINUM_ONLINE";
+
+// An internal, dated merchant purchasing decision with source evidence.
+// A public Gratis Kart label or a numeric promotionPrice supplies no entitlement.
+function verifiedMemberOffer(row, terms) {
+  const raw = row.raw_data || {};
+  const observed = Date.parse(row.observed_at);
+  const from = Date.parse(terms?.validFrom);
+  const until = Date.parse(terms?.validUntil);
+  const purchaseObserved = Date.parse(terms?.observedAt);
+  if (
+    terms?.eligible !== true ||
+    terms?.channel !== "ONLINE" ||
+    terms?.program !== "GOLD_PLATINUM" ||
+    terms?.productId !== raw.product_id ||
+    typeof terms?.source !== "string" ||
+    !terms.source.trim() ||
+    typeof terms?.revision !== "string" ||
+    !terms.revision.trim() ||
+    (raw.currency || "TRY") !== "TRY" ||
+    row.availability !== "AVAILABLE" ||
+    raw.historical_price_only ||
+    !(observed >= from && observed < until) ||
+    !(
+      purchaseObserved <= observed &&
+      observed - purchaseObserved < 24 * 60 * 60 * 1000
+    ) ||
+    !(
+      Number(raw.gratis_card_price) > 0 &&
+      Number(raw.gratis_card_price) === terms.unitPrice &&
+      terms.unitPrice < Number(row.current_price)
+    ) ||
+    !Number.isSafeInteger(terms.availableQuantity) ||
+    terms.availableQuantity < 1 ||
+    !Number.isSafeInteger(Number(raw.order_limit)) ||
+    Number(raw.order_limit) < 1 ||
+    !Number.isSafeInteger(terms.orderLimit) ||
+    terms.orderLimit < 1
+  )
+    return null;
+  return {
+    type: MEMBERSHIP_TYPE,
+    unitPrice: terms.unitPrice,
+    maxQuantity: Math.min(
+      terms.availableQuantity,
+      terms.orderLimit,
+      Number(raw.order_limit),
+    ),
+    expiresAtMs: Math.min(until, purchaseObserved + 24 * 60 * 60 * 1000),
+    terms,
+  };
+}
+
+function gratisPriceForQuantity(offer, quantity) {
+  const tier = offer.raw_data?.verified_gold_platinum;
+  return tier?.type === MEMBERSHIP_TYPE &&
+    tier.expiresAtMs > Date.now() &&
+    Number(quantity) > 0 &&
+    Number(quantity) <= tier.maxQuantity
+    ? { unitPrice: tier.unitPrice, tier }
+    : { unitPrice: Number(offer.current_price), tier: null };
+}
+
+const gratisOfferUsableSql = (o) =>
+  o +
+  ".availability='AVAILABLE' AND " +
+  o +
+  ".last_seen_at>=NOW()-INTERVAL '30 days' AND NOT COALESCE(" +
+  o +
+  ".raw_data @> '{\"historical_price_only\":true}',FALSE)";
+
+function blockedGratisCostSql(p) {
+  return (
+    "EXISTS (SELECT 1 FROM product_cost_mappings gm " +
+    "JOIN cost_items gc ON gc.item_code=gm.cost_item_code AND gc.price_source='GRATIS' " +
+    "WHERE gm.marketplace=" +
+    p +
+    ".marketplace AND gm.barcode=" +
+    p +
+    ".barcode AND (" +
+    "NOT EXISTS (SELECT 1 FROM cost_item_file_links gl JOIN file_market_items go ON go.id=gl.file_market_item_id " +
+    "WHERE gl.cost_item_code=gc.item_code AND gl.status='APPROVED' AND go.supplier_code='GRATIS' AND (" +
+    gratisOfferUsableSql("go") +
+    ") AND go.current_price=gc.unit_cost AND (" +
+    "NOT COALESCE(gm.supplier_price_tier->>'type'='" +
+    MEMBERSHIP_TYPE +
+    "',FALSE) OR (" +
+    "go.raw_data->'verified_gold_platinum'=gm.supplier_price_tier AND " +
+    "CASE WHEN jsonb_typeof(gm.supplier_price_tier->'expiresAtMs')='number' THEN " +
+    "(gm.supplier_price_tier->>'expiresAtMs')::numeric>EXTRACT(EPOCH FROM NOW())*1000 ELSE FALSE END AND " +
+    "CASE WHEN jsonb_typeof(gm.supplier_price_tier->'maxQuantity')='number' THEN gm.quantity<=(gm.supplier_price_tier->>'maxQuantity')::numeric ELSE FALSE END AND " +
+    "EXISTS (SELECT 1 FROM system_settings gs WHERE gs.key='" +
+    GRATIS_TERMS_KEY +
+    "' AND " +
+    "gs.value->(go.raw_data->>'product_id')=gm.supplier_price_tier->'terms'))))))"
+  );
+}
+
+module.exports = {
+  GRATIS_TERMS_KEY,
+  verifiedMemberOffer,
+  gratisPriceForQuantity,
+  blockedGratisCostSql,
+};

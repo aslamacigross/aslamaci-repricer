@@ -1,3 +1,8 @@
+const {
+  GRATIS_TERMS_KEY,
+  verifiedMemberOffer,
+  gratisPriceForQuantity,
+} = require("../domain/gratis-purchasing");
 const { isSupplierPriceFresh } = require("../domain/file-market");
 const { AppError } = require("../utils/errors");
 const {
@@ -105,7 +110,8 @@ function supplierPriceTiersForImport(supplierCode, previous, row) {
 async function canonicalSupplierItemIds(client, item) {
   const normalizedName = String(item?.normalized_name || "").trim();
   const supplierCode = String(item?.supplier_code || "").trim();
-  if (!normalizedName || !supplierCode) return [item.id];
+  if (!normalizedName || !supplierCode || supplierCode === "GRATIS")
+    return [item.id];
   const rows = (
     await client.query(
       `SELECT id FROM file_market_items
@@ -190,8 +196,19 @@ class MappingAutomationRepository {
         rows,
       );
       const affectedProducts = new Map();
+      const gratisTerms =
+        supplierCode === "GRATIS"
+          ? (
+              await client.query(
+                "SELECT value FROM system_settings WHERE key=$1",
+                [GRATIS_TERMS_KEY],
+              )
+            ).rows[0]?.value
+          : null;
+      let missingPriceIdentities = 0;
       const items = [];
-      for (const row of rows) {
+      for (const observed of rows) {
+        let row = observed;
         const previous = (
           await client.query(
             "SELECT * FROM file_market_items WHERE source_key=$1 FOR UPDATE",
@@ -204,6 +221,26 @@ class MappingAutomationRepository {
           );
           error.code = "SUPPLIER_SOURCE_KEY_CONFLICT";
           throw error;
+        }
+        if (supplierCode === "GRATIS" && row.current_price === null) {
+          if (!previous) {
+            // Legacy NOT NULL storage can retain observed prices but cannot
+            // represent a new offer that has never had any price.
+            missingPriceIdentities++;
+            continue;
+          }
+          row = {
+            ...row,
+            current_price: previous.current_price,
+            raw_data: {
+              ...row.raw_data,
+              price_observed_at:
+                previous.raw_data?.price_observed_at ||
+                previous.raw_data?.last_price_observed_at ||
+                previous.last_seen_at,
+              historical_price_only: true,
+            },
+          };
         }
         const priceChanged =
           previous &&
@@ -219,6 +256,11 @@ class MappingAutomationRepository {
           previous?.raw_data,
           row.raw_data,
         );
+        if (supplierCode === "GRATIS")
+          rawData.verified_gold_platinum = verifiedMemberOffer(
+            row,
+            gratisTerms?.[row.raw_data?.product_id],
+          );
         const priceTiers = supplierPriceTiersForImport(
           supplierCode,
           previous,
@@ -292,10 +334,11 @@ class MappingAutomationRepository {
           ? row.price_tiers || []
           : jsonArrayValue(item.price_tiers);
         if (
-          !previous ||
-          priceChanged ||
-          availabilityChanged ||
-          effectiveTypeChanged
+          !row.raw_data?.historical_price_only &&
+          (!previous ||
+            priceChanged ||
+            availabilityChanged ||
+            effectiveTypeChanged)
         )
           await client.query(
             `INSERT INTO file_market_price_history(
@@ -306,9 +349,10 @@ class MappingAutomationRepository {
         if (!previous) created++;
         if (priceChanged) changed++;
         const hasApprovedLink =
-          approvedLinkKeys.normalizedNames.has(
-            String(item.normalized_name || "").trim(),
-          ) ||
+          (supplierCode !== "GRATIS" &&
+            approvedLinkKeys.normalizedNames.has(
+              String(item.normalized_name || "").trim(),
+            )) ||
           approvedLinkKeys.sourceKeys.has(String(item.source_key || "").trim());
         if (!hasApprovedLink) {
           items.push(item);
@@ -340,6 +384,27 @@ class MappingAutomationRepository {
           );
           const oldUnitCost = Number(linkedRows[0]?.unit_cost || 0);
           const baseUnitCost = Number(item.current_price);
+          if (
+            supplierCode === "GRATIS" &&
+            (row.availability !== "AVAILABLE" ||
+              row.raw_data?.historical_price_only)
+          ) {
+            if (
+              availabilityChanged ||
+              !previous?.raw_data?.historical_price_only
+            )
+              for (const linked of linkedRows) {
+                if (linked.barcode)
+                  affectedProducts.set(
+                    productPairKey(linked.marketplace, linked.barcode),
+                    {
+                      marketplace: normalizeMarketplace(linked.marketplace),
+                      barcode: linked.barcode,
+                    },
+                  );
+              }
+            continue;
+          }
           const costChanged =
             Number.isFinite(baseUnitCost) &&
             baseUnitCost > 0 &&
@@ -370,7 +435,9 @@ class MappingAutomationRepository {
                     item.price_tiers || [],
                     linked.quantity,
                   )
-                : { unitPrice: baseUnitCost, tier: null };
+                : supplierCode === "GRATIS"
+                  ? gratisPriceForQuantity(item, linked.quantity)
+                  : { unitPrice: baseUnitCost, tier: null };
             const tierUnitCost = tier.tier ? tier.unitPrice : null;
             const previousTierUnitCost =
               linked.effective_unit_cost == null
@@ -379,7 +446,13 @@ class MappingAutomationRepository {
             const tierChanged =
               previousTierUnitCost !== tierUnitCost ||
               !jsonEqual(linked.supplier_price_tier, tier.tier || null);
-            if (costChanged || tierChanged) {
+            if (
+              costChanged ||
+              tierChanged ||
+              (supplierCode === "GRATIS" &&
+                (availabilityChanged ||
+                  previous?.raw_data?.historical_price_only))
+            ) {
               await client.query(
                 `UPDATE product_cost_mappings SET
                    effective_unit_cost=$4,
@@ -438,6 +511,9 @@ class MappingAutomationRepository {
       }
       return {
         processed: rows.length,
+        ...(supplierCode === "GRATIS"
+          ? { missing_price_identities: missingPriceIdentities }
+          : {}),
         created,
         changed,
         unavailable,
@@ -666,6 +742,15 @@ class MappingAutomationRepository {
         else if ((item.offer_type || "LIVE") !== "LIVE")
           selectionBlockReason =
             "Bu kayıt canlı supplier ürünü olmadığı için bu akışta kullanılamaz.";
+        else if (
+          selector &&
+          item.supplier_code === "GRATIS" &&
+          (item.availability === "UNAVAILABLE" ||
+            (item.availability === "AVAILABLE" &&
+              item.raw_data?.historical_price_only)) &&
+          Number(item.current_price) > 0
+        )
+          selectionState = "IDENTITY_ONLY";
         else if (item.availability !== "AVAILABLE")
           selectionBlockReason = "Bu supplier ürünü şu anda kullanılamıyor.";
         else if (!(Number(item.current_price) > 0))

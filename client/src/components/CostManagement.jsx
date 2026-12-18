@@ -598,14 +598,19 @@ export function CostSelector({
                 : "BLOCKED";
             const selectionState = item.selection_state || inferredState;
             const linked = selectionState === "LINKED";
+            const identityOnly = selectionState === "IDENTITY_ONLY";
+            const historicalPrice =
+              item.supplier_code === "GRATIS" &&
+              (item.availability !== "AVAILABLE" ||
+                item.raw_data?.historical_price_only);
             const canCreate =
               requireCanonical &&
-              selectionState === "UNLINKED_ELIGIBLE" &&
+              (selectionState === "UNLINKED_ELIGIBLE" || identityOnly) &&
               Boolean(onCreateFromOffer);
             const blocked =
               selectionState === "BLOCKED" ||
               (requireCanonical &&
-                selectionState === "UNLINKED_ELIGIBLE" &&
+                (selectionState === "UNLINKED_ELIGIBLE" || identityOnly) &&
                 !onCreateFromOffer);
             const url = sourceUrl(item);
             return (
@@ -619,6 +624,7 @@ export function CostSelector({
                   <strong>{item.product_name}</strong>
                   <small>
                     {item.brand || item.source_key} ·{" "}
+                    {historicalPrice ? "Son gözlenen: " : ""}
                     {money(item.current_price)}
                   </small>
                   <div className="cost-offer-badges">
@@ -651,6 +657,9 @@ export function CostSelector({
                         ? desi(item.linked_unit_desi)
                         : "Tanımlı değil"}
                     </small>
+                  )}
+                  {historicalPrice && (
+                    <small>Güncel satın alma maliyeti doğrulanmadı.</small>
                   )}
                   {canCreate && (
                     <small className="cost-selector-warning">
@@ -701,7 +710,9 @@ export function CostSelector({
                       {canCreate
                         ? createPreviewBusy
                           ? "Önizleme hazırlanıyor"
-                          : "Yeni maliyet kalemi oluştur ve seç"
+                          : identityOnly
+                            ? "Ürün kimliğini eşle"
+                            : "Yeni maliyet kalemi oluştur ve seç"
                         : "Seç"}
                     </Button>
                   )}
@@ -1657,7 +1668,9 @@ export function CostAssignmentEditor({
         <strong>
           {onStage && draftDirty
             ? "Taslak recipe · maliyet önizlemede hesaplanır"
-            : `Toplam ürün maliyeti: ${money(totalProductCost)}`}
+            : mappings.some((row) => row.supplier_cost_status === "UNKNOWN")
+              ? "Toplam ürün maliyeti bilinmiyor"
+              : `Toplam ürün maliyeti: ${money(totalProductCost)}`}
         </strong>
       </div>
       <div className="cost-component-list">
@@ -1665,6 +1678,9 @@ export function CostAssignmentEditor({
           const draft = quantityDrafts[row.id] ?? String(row.quantity);
           const draftError = quantityError(draft);
           const unchanged = Number(draft) === Number(row.quantity);
+          const costUnknown = row.supplier_cost_status === "UNKNOWN";
+          const memberPrice =
+            row.supplier_price_tier?.type === "GRATIS_GOLD_PLATINUM_ONLINE";
           return (
             <article className="cost-component-card" key={row.id}>
               <div className="cost-component-main">
@@ -1672,9 +1688,19 @@ export function CostAssignmentEditor({
                 <small>{row.cost_item_code}</small>
                 <span>
                   Birim maliyet:{" "}
-                  {money(row.effective_unit_cost ?? row.unit_cost)}
+                  {costUnknown
+                    ? "Bilinmiyor"
+                    : money(row.effective_unit_cost ?? row.unit_cost)}
                 </span>
-                {onStage && draftDirty ? (
+                {!costUnknown && memberPrice && (
+                  <small>
+                    Gratis Gold &amp; Platinum · online · en çok{" "}
+                    {row.supplier_price_tier.maxQuantity} adet
+                  </small>
+                )}
+                {costUnknown ? (
+                  <span>Güncel satın alma teklifi doğrulanmadı.</span>
+                ) : onStage && draftDirty ? (
                   <span>Bileşen toplamı recipe önizlemesinde hesaplanır.</span>
                 ) : (
                   <span>

@@ -122,14 +122,14 @@ test("Gratis benzer isimli farklı SKU ve kardeş varyantları çökertmez", () 
   assert.notEqual(a.source_key, b.source_key);
 });
 
-test("Gratis eksik, sıfır ve malformed fiyatı geçerli ürüne dönüştürmez", () => {
-  assert.equal(
-    productRow({
-      ...firstPage.data[0],
-      prices: { normalPrice: 0, discountedPrice: "bozuk", promotionPrice: 100 },
-    }),
-    null,
-  );
+test("Gratis korunan katalog kimliği için eksik fiyatı null bırakır", () => {
+  const row = productRow({
+    ...firstPage.data[0],
+    prices: { normalPrice: 0, discountedPrice: "bozuk", promotionPrice: 100 },
+  });
+  assert.equal(row.source_key, "gratis-api:10317170");
+  assert.equal(row.current_price, null);
+  assert.equal(row.raw_data.effective_price, null);
 });
 
 test("Gratis çoklu sayfayı tamamlayınca full snapshot üretir", async () => {

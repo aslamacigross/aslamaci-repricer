@@ -1,0 +1,193 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { migrate } = require("../../src/db/migrate");
+const { createDisposablePostgres } = require("../helpers/disposable-postgres");
+const {
+  MappingAutomationRepository,
+} = require("../../src/repositories/mapping-automation.repository");
+const {
+  MappingAutomationService,
+} = require("../../src/services/mapping-automation.service");
+const {
+  ProductRepository,
+} = require("../../src/repositories/product.repository");
+const { CostEngineService } = require("../../src/services/cost-engine.service");
+const {
+  CostIntegrityService,
+} = require("../../src/services/cost-integrity.service");
+const { productRow } = require("../../src/services/gratis-market.service");
+
+test(
+  "Gratis stock and signed pricing scope are distinct from mapping and cached dispatch eligibility",
+  { skip: process.env.ASLAMACI_HB_DATABASE !== "postgres" },
+  async () => {
+    const db = await createDisposablePostgres();
+    try {
+      await migrate("up", db);
+      const transaction = async (work) => {
+        const client = await db.connect();
+        try {
+          await client.query("BEGIN");
+          const result = await work(client);
+          await client.query("COMMIT");
+          return result;
+        } catch (error) {
+          await client.query("ROLLBACK");
+          throw error;
+        } finally {
+          client.release();
+        }
+      };
+      const repository = new MappingAutomationRepository(db, transaction);
+      const engine = new CostEngineService(db);
+      const mapping = new MappingAutomationService({
+        repository,
+        costEngine: engine,
+      });
+      const products = new ProductRepository(db);
+      const source = {
+        id: "10216718",
+        name: "Gratis Test Balm 90 ml",
+        stockStatus: "LOW",
+        prices: { normalPrice: 120000, promotionPrice: 48000 },
+        attributes: { orderLimit: 4 },
+      };
+      const importRow = (item) =>
+        mapping.importSupplierItems("GRATIS", [
+          productRow(item, { observedAt: new Date().toISOString() }),
+        ]);
+      const seeded = await importRow({
+        ...source,
+        stockStatus: "OUT_OF_STOCK",
+      });
+      assert.equal(seeded.created, 1);
+      const firstPage = await repository.listSupplierItems({
+        supplierCode: "GRATIS",
+        view: "selector",
+      });
+      assert.equal(firstPage.total, 1);
+      assert.equal(firstPage.items[0].selection_state, "IDENTITY_ONLY");
+      const offerId = firstPage.items[0].id;
+      await db.query(
+        "INSERT INTO products(marketplace,barcode,my_price,commission_rate,data_complete) VALUES('TRENDYOL','G',3500,17,TRUE)",
+      );
+      const operations = new CostIntegrityService({
+        db,
+        withTransaction: transaction,
+        costEngine: engine,
+      });
+      const payload = {
+        marketplace: "TRENDYOL",
+        barcode: "G",
+        supplierOfferId: offerId,
+        quantity: 2,
+        unitDesi: 1,
+      };
+      const operationType = "CREATE_COST_ITEM_FROM_OFFER_AND_ASSIGN";
+      const preview = await operations.preview(operationType, payload);
+      assert.equal(preview.impact.supplierCostStatus, "UNKNOWN");
+      assert.equal(preview.impact.targetUnitCost, null);
+      await operations.apply({
+        operationType,
+        payload,
+        actor: "local-tester",
+        reason: "test identity mapping",
+        idempotencyKey: "gratis-identity-map",
+        previewFingerprint: preview.previewFingerprint,
+      });
+      await engine.recalculate("G", undefined, "TRENDYOL");
+      assert.equal((await products.get("G")).calculated_product_cost, null);
+      assert.equal((await products.get("G")).data_complete, false);
+      await importRow({ ...source, prices: {} });
+      const retained = (
+        await repository.listSupplierItems({
+          supplierCode: "GRATIS",
+          view: "selector",
+        })
+      ).items[0];
+      assert.equal(retained.id, offerId);
+      assert.equal(retained.current_price, "1200.00");
+      assert.equal(retained.raw_data.effective_price, null);
+      assert.equal(retained.raw_data.historical_price_only, true);
+      const unknown = await importRow({
+        ...source,
+        id: "10216719",
+        prices: {},
+      });
+      assert.equal(unknown.missing_price_identities, 1);
+      const terms = {
+        productId: "10216718",
+        eligible: true,
+        program: "GOLD_PLATINUM",
+        channel: "ONLINE",
+        unitPrice: 480,
+        availableQuantity: 2,
+        orderLimit: 4,
+        source: "disposable test terms",
+        revision: "test-contract",
+        observedAt: new Date(Date.now() - 1000).toISOString(),
+        validFrom: new Date(Date.now() - 60000).toISOString(),
+        validUntil: new Date(Date.now() + 60000).toISOString(),
+      };
+      await importRow(source);
+      let pricing = (
+        await db.query("SELECT effective_unit_cost FROM product_cost_mappings")
+      ).rows[0];
+      assert.equal(pricing.effective_unit_cost, null);
+      await db.query(
+        "INSERT INTO system_settings(key,value) VALUES('gratis_gold_platinum_terms',$1::jsonb)",
+        [JSON.stringify({ 10216718: terms })],
+      );
+      await importRow(source);
+      pricing = (
+        await db.query(
+          "SELECT effective_unit_cost,supplier_price_tier FROM product_cost_mappings",
+        )
+      ).rows[0];
+      assert.equal(Number(pricing.effective_unit_cost), 480);
+      assert.equal(pricing.supplier_price_tier.maxQuantity, 2);
+      assert.equal(
+        Number((await products.get("G")).calculated_product_cost),
+        960,
+      );
+      await db.query(
+        "UPDATE products SET data_complete=TRUE WHERE barcode='G'",
+      );
+      assert.equal((await products.get("G")).data_complete, true);
+      await importRow({
+        ...source,
+        id: "10216720",
+        prices: { normalPrice: 81000 },
+      });
+      assert.equal(
+        Number((await products.get("G")).calculated_product_cost),
+        960,
+      );
+      await db.query(
+        "DELETE FROM system_settings WHERE key='gratis_gold_platinum_terms'",
+      );
+      assert.equal((await products.get("G")).data_complete, false);
+      await importRow(source);
+      assert.equal(
+        Number((await products.get("G")).calculated_product_cost),
+        2400,
+      );
+      await db.query("UPDATE product_cost_mappings SET quantity=3");
+      await db.query(
+        "INSERT INTO system_settings(key,value) VALUES('gratis_gold_platinum_terms',$1::jsonb)",
+        [JSON.stringify({ 10216718: terms })],
+      );
+      await importRow(source);
+      assert.equal(
+        (
+          await db.query(
+            "SELECT effective_unit_cost FROM product_cost_mappings",
+          )
+        ).rows[0].effective_unit_cost,
+        null,
+      );
+    } finally {
+      await db.end();
+    }
+  },
+);

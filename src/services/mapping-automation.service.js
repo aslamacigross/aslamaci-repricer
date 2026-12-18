@@ -1299,6 +1299,10 @@ class MappingAutomationService {
     return rows.map((row, index) => {
       const productName = String(row.product_name || row.name || "").trim();
       const normalizedName = normalizeText(productName);
+      const identityOnly =
+        supplierCode === "GRATIS" &&
+        row.raw_data?.provider === "gratis-retter-search" &&
+        row.current_price === null;
       const currentPrice = parsePrice(row.current_price ?? row.price);
       const observedAt = row.observed_at
         ? new Date(row.observed_at)
@@ -1306,8 +1310,8 @@ class MappingAutomationService {
       if (
         !productName ||
         !normalizedName ||
-        !Number.isFinite(currentPrice) ||
-        currentPrice <= 0 ||
+        (!identityOnly &&
+          (!Number.isFinite(currentPrice) || currentPrice <= 0)) ||
         Number.isNaN(observedAt.getTime())
       )
         throw new AppError(
@@ -1352,7 +1356,7 @@ class MappingAutomationService {
         brand: String(row.brand || productName.split(/\s+/)[0] || "").trim(),
         size_value: size?.value || null,
         size_unit: size?.unit || null,
-        current_price: Number(currentPrice.toFixed(2)),
+        current_price: identityOnly ? null : Number(currentPrice.toFixed(2)),
         currency: "TRY",
         availability: String(row.availability || "AVAILABLE").toUpperCase(),
         raw_data: row.raw_data || row,
