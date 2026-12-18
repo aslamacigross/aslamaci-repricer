@@ -52,6 +52,24 @@ süresi dolduğunda otomatik gate açma yapılmaz.
 [Yedek kararı](../DEPLOYMENT.md#risk-bazlı-yedek-kararı)
 [Kesintide devam](../RUNBOOK.md#yayın-hazırlığı-ve-kesintide-devam)
 
+## İzole tarihsel UNKNOWN için yayın mutabakatı
+
+Her aksiyon ayrı incelenir. Exact merchant, marketplace, SKU, barkod ve
+aksiyon kimliği doğrulanır. Aktif ticket, handler, lock ve devam eden
+gönderim bulunmadığı gösterilir. Aynı aksiyonun yeniden uygulanmasını ve
+aynı SKU için çakışan yeni gönderimi önleyen korumalar canlı sürümde ve
+exact adayda karşılaştırılır. Receipt ve audit sağlığı ile tekrar eden
+veya sistemik bir hata belirtisi ayrıca kontrol edilir.
+
+Bu şartları sağlayan aksiyon, kullanıcının onaylı kapsamı içinde exact
+kimliği ve kanıtıyla yayın checkpoint'inin tarihsel UNKNOWN envanterine
+eklenebilir. Provider sonucunun belirsizliği korunur. Aksiyon statüsü,
+receipt, batch ve zaman alanları değiştirilmez. Statü veya recovery
+davranışını değiştiren bir aday için bu mutabakat kullanılamaz. Eski fiyat
+yeniden gönderilmez. Yeni her UNKNOWN ayrıca incelenir. Yaş, tek başına
+mutabakat sağlamaz. Bir koşul karşılanmadığında veya sistemik hata
+belirtisi varsa yayın NO-GO'dur.
+
 ## Tarihsel R1 ilk geçiş — ayrı canlı operasyon onayı
 
 Eski worker iki fiyat job'ını advisory lock altında çalıştırır. Manuel apply
