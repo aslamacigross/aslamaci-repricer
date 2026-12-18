@@ -357,7 +357,14 @@ class RepricerService {
         const action =
           preview.safetyChecks.hbPilot || preview.safetyChecks.hbCash
             ? await this.createFloorAction(input, preview)
-            : await this.actions.create(input);
+            : await this.actions.createForGeneration(input);
+        if (!action) {
+          skipped.push({
+            barcode: preview.barcode,
+            reason: "IDEMPOTENT_DECISION",
+          });
+          continue;
+        }
         if (!preview.safetyChecks.hbPilot && !preview.safetyChecks.hbCash)
           await this.actions.recordDecision(
             action.id,
@@ -421,13 +428,14 @@ class RepricerService {
           409,
           "OPEN_ACTION_EXISTS",
         );
-      const action = await this.actions.create(input, client);
-      await this.actions.recordDecision(
-        action.id,
-        { barcode: input.barcode, strategy: input.strategy },
-        fresh,
-        client,
-      );
+      const action = await this.actions.createForGeneration(input, client);
+      if (action)
+        await this.actions.recordDecision(
+          action.id,
+          { barcode: input.barcode, strategy: input.strategy },
+          fresh,
+          client,
+        );
       await client.query("COMMIT");
       return action;
     } catch (error) {

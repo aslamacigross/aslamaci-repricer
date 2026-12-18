@@ -121,7 +121,9 @@ class HepsiburadaAutoRepricerService {
     const actionById = new Map();
     for (const action of openAutomationActions)
       actionById.set(action.id, action);
-    for (const action of generated.items) actionById.set(action.id, action);
+    for (const action of generated.items)
+      if (action.status === "PENDING" || action.status === "APPROVED")
+        actionById.set(action.id, action);
     for (const action of actionById.values()) {
       try {
         if (action.marketplace !== "HEPSIBURADA") continue;
