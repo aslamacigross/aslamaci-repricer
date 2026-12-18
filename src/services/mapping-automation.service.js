@@ -526,7 +526,7 @@ function withSupplierPrice(item, fileItem, quantity = item.quantity || 1) {
     ...item,
     current_unit_cost: price.unitPrice,
     suggested_unit_cost: price.unitPrice,
-    supplier_current_price: Number(fileItem.current_price),
+    supplier_current_price: fileItem.current_price == null ? null : Number(fileItem.current_price),
     supplier_effective_unit_price: price.unitPrice,
     supplier_price_tiers: price.tiers,
     selected_price_tier: price.tier,
@@ -1691,7 +1691,7 @@ class MappingAutomationService {
         supplier_product_name: fileMatch?.item.product_name || null,
         supplier_code: fileMatch?.item.supplier_code || null,
         supplier_current_price: fileMatch
-          ? Number(fileMatch.item.current_price)
+          ? fileMatch.item.current_price == null ? null : Number(fileMatch.item.current_price)
           : null,
         supplier_effective_unit_price: fileMatch
           ? supplierPriceForQuantity(fileMatch.item, item.quantity).unitPrice

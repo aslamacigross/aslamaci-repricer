@@ -625,7 +625,11 @@ export function CostSelector({
                   <small>
                     {item.brand || item.source_key} ·{" "}
                     {historicalPrice ? "Son gözlenen: " : ""}
-                    {money(item.current_price)}
+                    {(historicalPrice
+                      ? (item.current_price ?? item.previous_price)
+                      : item.current_price) == null
+                      ? "Fiyat bilinmiyor"
+                      : money(item.current_price ?? item.previous_price)}
                   </small>
                   <div className="cost-offer-badges">
                     <Badge

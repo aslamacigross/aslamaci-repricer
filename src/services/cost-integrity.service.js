@@ -1381,14 +1381,16 @@ class CostIntegrityService {
       const identityOnly =
         offer.supplier_code === "GRATIS" &&
         (offer.availability === "UNAVAILABLE" ||
-          offer.raw_data?.historical_price_only);
+          (offer.availability === "AVAILABLE" &&
+            (offer.current_price == null ||
+              offer.raw_data?.historical_price_only)));
       if (offer.availability !== "AVAILABLE" && !identityOnly)
         throw new AppError(
           "Supplier offer kullanılabilir değil",
           409,
           "SUPPLIER_OFFER_NOT_AVAILABLE",
         );
-      if (!(Number(offer.current_price) > 0))
+      if (!identityOnly && !(Number(offer.current_price) > 0))
         throw new AppError(
           "Supplier offer fiyatı geçersizdir",
           409,
@@ -1447,7 +1449,8 @@ class CostIntegrityService {
         supplierOfferId,
         itemCode,
         itemName,
-        unitCost: Number(offer.current_price),
+        unitCost:
+          offer.current_price == null ? null : Number(offer.current_price),
         unitDesi,
         quantity,
         sourceCheckedAt: identityOnly

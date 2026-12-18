@@ -105,7 +105,7 @@ class CostEngineService {
           SUM(pcm.quantity*COALESCE(pcm.effective_unit_cost,ci.unit_cost)) product_cost,
           SUM(pcm.quantity*COALESCE(ci.unit_desi,0)) total_desi,
           COUNT(*) FILTER(WHERE ci.item_code IS NULL OR pcm.quantity<=0) orphan_count,
-          COUNT(*) FILTER(WHERE ci.item_code IS NOT NULL AND (ci.unit_cost<=0 OR COALESCE(ci.unit_desi,0)<=0)) incomplete_cost_count,
+          COUNT(*) FILTER(WHERE ci.item_code IS NOT NULL AND (ci.unit_cost IS NULL OR ci.unit_cost<=0 OR COALESCE(ci.unit_desi,0)<=0)) incomplete_cost_count,
           COUNT(*) mapping_count
         FROM product_cost_mappings pcm LEFT JOIN cost_items ci ON ci.item_code=pcm.cost_item_code
         WHERE pcm.marketplace=$3 GROUP BY pcm.marketplace,pcm.barcode

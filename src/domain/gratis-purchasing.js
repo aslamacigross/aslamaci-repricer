@@ -1,16 +1,27 @@
 const GRATIS_TERMS_KEY = "gratis_gold_platinum_terms";
+const GRATIS_PREFERENCE_KEY = "gratis_membership_preference";
+const DEFAULT_GRATIS_PREFERENCE = Object.freeze({
+  tier: "PLATINUM_PLUS",
+  useEligiblePrices: true,
+});
 const MEMBERSHIP_TYPE = "GRATIS_GOLD_PLATINUM_ONLINE";
 
 // An internal, dated merchant purchasing decision with source evidence.
 // A public Gratis Kart label or a numeric promotionPrice supplies no entitlement.
-function verifiedMemberOffer(row, terms) {
+function verifiedMemberOffer(
+  row,
+  terms,
+  preference = DEFAULT_GRATIS_PREFERENCE,
+) {
   const raw = row.raw_data || {};
   const observed = Date.parse(row.observed_at);
   const from = Date.parse(terms?.validFrom);
   const until = Date.parse(terms?.validUntil);
   const purchaseObserved = Date.parse(terms?.observedAt);
   if (
-    terms?.eligible !== true ||
+    preference?.useEligiblePrices !== true ||
+    !Array.isArray(terms?.eligibleTiers) ||
+    !terms.eligibleTiers.includes(preference.tier) ||
     terms?.channel !== "ONLINE" ||
     terms?.program !== "GOLD_PLATINUM" ||
     terms?.productId !== raw.product_id ||
@@ -48,6 +59,7 @@ function verifiedMemberOffer(row, terms) {
       Number(raw.order_limit),
     ),
     expiresAtMs: Math.min(until, purchaseObserved + 24 * 60 * 60 * 1000),
+    accountTier: preference.tier,
     terms,
   };
 }
@@ -59,7 +71,11 @@ function gratisPriceForQuantity(offer, quantity) {
     Number(quantity) > 0 &&
     Number(quantity) <= tier.maxQuantity
     ? { unitPrice: tier.unitPrice, tier }
-    : { unitPrice: Number(offer.current_price), tier: null };
+    : {
+        unitPrice:
+          offer.current_price == null ? null : Number(offer.current_price),
+        tier: null,
+      };
 }
 
 const gratisOfferUsableSql = (o) =>
@@ -90,6 +106,12 @@ function blockedGratisCostSql(p) {
     "CASE WHEN jsonb_typeof(gm.supplier_price_tier->'expiresAtMs')='number' THEN " +
     "(gm.supplier_price_tier->>'expiresAtMs')::numeric>EXTRACT(EPOCH FROM NOW())*1000 ELSE FALSE END AND " +
     "CASE WHEN jsonb_typeof(gm.supplier_price_tier->'maxQuantity')='number' THEN gm.quantity<=(gm.supplier_price_tier->>'maxQuantity')::numeric ELSE FALSE END AND " +
+    "COALESCE((SELECT p.value->>'tier' FROM system_settings p WHERE p.key='" +
+    GRATIS_PREFERENCE_KEY +
+    "'),'PLATINUM_PLUS')=gm.supplier_price_tier->>'accountTier' AND " +
+    "COALESCE((SELECT p.value->'useEligiblePrices' FROM system_settings p WHERE p.key='" +
+    GRATIS_PREFERENCE_KEY +
+    "'),'true'::jsonb)='true'::jsonb AND " +
     "EXISTS (SELECT 1 FROM system_settings gs WHERE gs.key='" +
     GRATIS_TERMS_KEY +
     "' AND " +
@@ -99,6 +121,8 @@ function blockedGratisCostSql(p) {
 
 module.exports = {
   GRATIS_TERMS_KEY,
+  GRATIS_PREFERENCE_KEY,
+  DEFAULT_GRATIS_PREFERENCE,
   verifiedMemberOffer,
   gratisPriceForQuantity,
   blockedGratisCostSql,

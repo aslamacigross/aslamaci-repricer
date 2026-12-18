@@ -1,5 +1,6 @@
 const {
   GRATIS_TERMS_KEY,
+  GRATIS_PREFERENCE_KEY,
   verifiedMemberOffer,
   gratisPriceForQuantity,
 } = require("../domain/gratis-purchasing");
@@ -196,15 +197,26 @@ class MappingAutomationRepository {
         rows,
       );
       const affectedProducts = new Map();
-      const gratisTerms =
+      const gratisSettings =
         supplierCode === "GRATIS"
-          ? (
-              await client.query(
-                "SELECT value FROM system_settings WHERE key=$1",
-                [GRATIS_TERMS_KEY],
-              )
-            ).rows[0]?.value
-          : null;
+          ? Object.fromEntries(
+              (
+                await client.query(
+                  "SELECT key,value FROM system_settings WHERE key=ANY($1::text[])",
+                  [
+                    [
+                      GRATIS_TERMS_KEY,
+                      GRATIS_PREFERENCE_KEY,
+                      "gratis_catalog_identity_writes",
+                    ],
+                  ],
+                )
+              ).rows.map(({ key, value }) => [key, value]),
+            )
+          : {};
+      const gratisTerms = gratisSettings[GRATIS_TERMS_KEY];
+      const identityWrites =
+        gratisSettings.gratis_catalog_identity_writes === true;
       let missingPriceIdentities = 0;
       const items = [];
       for (const observed of rows) {
@@ -223,7 +235,7 @@ class MappingAutomationRepository {
           throw error;
         }
         if (supplierCode === "GRATIS" && row.current_price === null) {
-          if (!previous) {
+          if (!previous && !identityWrites) {
             // Legacy NOT NULL storage can retain observed prices but cannot
             // represent a new offer that has never had any price.
             missingPriceIdentities++;
@@ -231,20 +243,24 @@ class MappingAutomationRepository {
           }
           row = {
             ...row,
-            current_price: previous.current_price,
+            current_price: identityWrites ? null : previous.current_price,
             raw_data: {
               ...row.raw_data,
               price_observed_at:
-                previous.raw_data?.price_observed_at ||
-                previous.raw_data?.last_price_observed_at ||
-                previous.last_seen_at,
+                previous?.raw_data?.price_observed_at ||
+                previous?.raw_data?.last_price_observed_at ||
+                previous?.last_seen_at || null,
               historical_price_only: true,
             },
           };
         }
         const priceChanged =
           previous &&
-          Number(previous.current_price) !== Number(row.current_price);
+          String(previous.current_price ?? "") !==
+            String(row.current_price ?? "") &&
+          (previous.current_price == null ||
+            row.current_price == null ||
+            Number(previous.current_price) !== Number(row.current_price));
         const availabilityChanged =
           previous && previous.availability !== row.availability;
         const effectiveTypeChanged =
@@ -260,6 +276,7 @@ class MappingAutomationRepository {
           rawData.verified_gold_platinum = verifiedMemberOffer(
             row,
             gratisTerms?.[row.raw_data?.product_id],
+            gratisSettings[GRATIS_PREFERENCE_KEY],
           );
         const priceTiers = supplierPriceTiersForImport(
           supplierCode,
@@ -282,8 +299,8 @@ class MappingAutomationRepository {
               size_value=EXCLUDED.size_value,
               size_unit=EXCLUDED.size_unit,
               previous_price=CASE
-                WHEN file_market_items.current_price<>EXCLUDED.current_price
-                THEN file_market_items.current_price
+                WHEN file_market_items.current_price IS DISTINCT FROM EXCLUDED.current_price
+                THEN COALESCE(file_market_items.current_price,file_market_items.previous_price)
                 ELSE file_market_items.previous_price END,
               current_price=EXCLUDED.current_price,
               currency=EXCLUDED.currency,
@@ -296,7 +313,7 @@ class MappingAutomationRepository {
               price_tiers=EXCLUDED.price_tiers,
               last_seen_at=EXCLUDED.last_seen_at,
               price_changed_at=CASE
-                WHEN file_market_items.current_price<>EXCLUDED.current_price
+                WHEN file_market_items.current_price IS DISTINCT FROM EXCLUDED.current_price
                 THEN EXCLUDED.last_seen_at
                 ELSE file_market_items.price_changed_at END,
               updated_at=NOW()
@@ -334,6 +351,7 @@ class MappingAutomationRepository {
           ? row.price_tiers || []
           : jsonArrayValue(item.price_tiers);
         if (
+          row.current_price != null &&
           !row.raw_data?.historical_price_only &&
           (!previous ||
             priceChanged ||
@@ -747,8 +765,8 @@ class MappingAutomationRepository {
           item.supplier_code === "GRATIS" &&
           (item.availability === "UNAVAILABLE" ||
             (item.availability === "AVAILABLE" &&
-              item.raw_data?.historical_price_only)) &&
-          Number(item.current_price) > 0
+              (item.current_price == null ||
+                item.raw_data?.historical_price_only)))
         )
           selectionState = "IDENTITY_ONLY";
         else if (item.availability !== "AVAILABLE")

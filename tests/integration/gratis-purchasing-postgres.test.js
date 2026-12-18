@@ -117,7 +117,7 @@ test(
       assert.equal(unknown.missing_price_identities, 1);
       const terms = {
         productId: "10216718",
-        eligible: true,
+        eligibleTiers: ["PLATINUM_PLUS"],
         program: "GOLD_PLATINUM",
         channel: "ONLINE",
         unitPrice: 480,
@@ -154,6 +154,14 @@ test(
         "UPDATE products SET data_complete=TRUE WHERE barcode='G'",
       );
       assert.equal((await products.get("G")).data_complete, true);
+      await db.query(
+        "INSERT INTO system_settings(key,value) VALUES('gratis_membership_preference',$1::jsonb)",
+        [JSON.stringify({ tier: "PLATINUM_PLUS", useEligiblePrices: false })],
+      );
+      assert.equal((await products.get("G")).data_complete, false);
+      await db.query(
+        "DELETE FROM system_settings WHERE key='gratis_membership_preference'",
+      );
       await importRow({
         ...source,
         id: "10216720",
@@ -185,6 +193,65 @@ test(
           )
         ).rows[0].effective_unit_cost,
         null,
+      );
+      await db.query(
+        "INSERT INTO system_settings(key,value) VALUES('gratis_catalog_identity_writes','true')",
+      );
+      const neverPriced = await importRow({
+        ...source,
+        id: "10216719",
+        name: "Gratis No Observed Price 100 ml",
+        prices: {},
+      });
+      assert.equal(neverPriced.created, 1);
+      const unknownOffer = (
+        await repository.listSupplierItems({
+          supplierCode: "GRATIS",
+          view: "selector",
+          search: "No Observed Price",
+        })
+      ).items[0];
+      assert.equal(unknownOffer.current_price, null);
+      assert.equal(unknownOffer.selection_state, "IDENTITY_ONLY");
+      await db.query(
+        "INSERT INTO products(marketplace,barcode,my_price,commission_rate) VALUES('HEPSIBURADA','G-UNKNOWN',3500,17)",
+      );
+      const identityPayload = {
+        ...payload,
+        marketplace: "HEPSIBURADA",
+        barcode: "G-UNKNOWN",
+        supplierOfferId: unknownOffer.id,
+      };
+      const identity = await operations.preview(operationType, identityPayload);
+      await operations.apply({
+        operationType,
+        payload: identityPayload,
+        actor: "local-tester",
+        reason: "test first unknown",
+        idempotencyKey: "gratis-first-unknown",
+        previewFingerprint: identity.previewFingerprint,
+      });
+      const breakdown = await products.breakdown("G-UNKNOWN", "HEPSIBURADA");
+      assert.equal(breakdown.mappings[0].unit_cost, null);
+      assert.equal(breakdown.product.data_complete, false);
+      assert.equal(breakdown.product.calculated_product_cost, null);
+      assert.equal(
+        (
+          await db.query(
+            "SELECT COUNT(*)::int c FROM file_market_price_history WHERE file_market_item_id=$1",
+            [unknownOffer.id],
+          )
+        ).rows[0].c,
+        0,
+      );
+      await assert.rejects(migrate("down", db), /contains null values/);
+      assert.equal(
+        (
+          await db.query(
+            "SELECT version FROM schema_migrations ORDER BY version DESC LIMIT 1",
+          )
+        ).rows[0].version,
+        "045_gratis_catalog_identity",
       );
     } finally {
       await db.end();
