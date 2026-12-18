@@ -206,6 +206,7 @@ function createContainer(overrides = {}) {
         const listing = await hepsiburada.readListingForPrice({
           merchantSku: product.merchantSku || product.barcode,
           hbSku: product.hbSku || product.marketplaceProductId,
+          requireExact: true,
         });
         return listing ? listingPrice(listing) : null;
       },

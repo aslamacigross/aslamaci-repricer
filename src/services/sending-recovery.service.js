@@ -5,7 +5,7 @@ const { AppError } = require("../utils/errors");
 const CANDIDATE_AGE_MS = 60 * 60 * 1000;
 const GAPS = [
   "EXECUTOR_OWNERSHIP_SCHEMA_REQUIRED",
-  "EXECUTOR_FENCING_NOT_AVAILABLE",
+  "REMOTE_OUTCOME_NOT_PROVEN",
   "RECONCILIATION_MUTATION_NOT_IMPLEMENTED",
 ];
 
@@ -93,6 +93,25 @@ class SendingRecoveryService {
       thresholdMs: CANDIDATE_AGE_MS,
       missingBatch: !action.batch_id,
       missingSentAt: !action.sent_at,
+      activeTicket: Boolean(action.active_ticket),
+      receiptState:
+        action.batch_id &&
+        String(action.batch_id) ===
+          String(
+            action.api_response?.dispatchReceipt?.batchId ??
+              action.api_response?.dispatchReceipt?.uploadId ??
+              "",
+          )
+          ? "MATCHED"
+          : action.batch_id || action.api_response?.dispatchReceipt
+            ? "INCONSISTENT"
+            : "MISSING",
+      auditPending: action.api_response?.auditPending === true,
+      hbCapacityReservation:
+        action.marketplace === "HEPSIBURADA" &&
+        action.status === "SENDING" &&
+        Boolean(action.api_response?.hbUploadScope),
+      blocksSku: ["SENDING", "AWAITING_RESULT"].includes(action.status),
       externalSubmissionOutcome: "UNKNOWN",
       readOnly: true,
       mutationEnabled: false,
@@ -102,6 +121,13 @@ class SendingRecoveryService {
 
   async list(input = {}) {
     const selectedMarketplace = marketplace(input.marketplace);
+    const status = input.status ?? "SENDING";
+    if (!["SENDING", "AWAITING_RESULT"].includes(status))
+      throw new AppError(
+        "Açık gönderim durumu geçersiz",
+        400,
+        "VALIDATION_ERROR",
+      );
     const limit = Math.min(integer(input.limit, "limit", 50), 200);
     const afterId =
       input.afterId == null ? 0 : integer(input.afterId, "afterId");
@@ -116,13 +142,17 @@ class SendingRecoveryService {
     const rows = (
       await this.db.query(
         `SELECT id,marketplace,barcode,status,created_at,updated_at,sent_at,
-         market_price_checked_at,batch_checked_at,batch_id
-       FROM repricer_actions
-       WHERE marketplace=$1 AND status='SENDING' AND id>$2
+         market_price_checked_at,batch_checked_at,batch_id,api_response,
+         EXISTS (SELECT 1 FROM system_settings g,
+           jsonb_array_elements(g.value->'tickets') t
+           WHERE g.key='price_dispatch_gate_v1' AND t->>'actionId'=a.id::text
+             AND t->>'marketplace'=a.marketplace) AS active_ticket
+       FROM repricer_actions a
+       WHERE marketplace=$1 AND status=$6 AND id>$2
          AND ($3::bigint IS NULL OR id=$3)
          AND ($4::text IS NULL OR barcode=$4)
        ORDER BY id LIMIT $5`,
-        [selectedMarketplace, afterId, actionId, barcode, limit + 1],
+        [selectedMarketplace, afterId, actionId, barcode, limit + 1, status],
       )
     ).rows;
     const hasMore = rows.length > limit;
@@ -140,7 +170,10 @@ class SendingRecoveryService {
     // One statement supplies a coherent snapshot; no row locks or writes in preview.
     const row = (
       await this.db.query(
-        `SELECT row_to_json(a) AS action,
+        `SELECT to_jsonb(a) || jsonb_build_object('active_ticket', EXISTS (
+           SELECT 1 FROM system_settings g, jsonb_array_elements(g.value->'tickets') t
+           WHERE g.key='price_dispatch_gate_v1' AND t->>'actionId'=a.id::text
+             AND t->>'marketplace'=a.marketplace)) AS action,
          json_build_object('barcode',p.barcode,'marketplace',p.marketplace,
            'my_price',p.my_price,'min_price',p.min_price,
            'cost',p.calculated_product_cost,'profit',p.calculated_net_profit,
@@ -184,6 +217,17 @@ class SendingRecoveryService {
     const blockers = [...GAPS];
     let market = { status: "NOT_READ", price: null };
     if (!assessment.candidate) blockers.push(assessment.classification);
+    if (assessment.activeTicket) blockers.push("DURABLE_DISPATCH_TICKET");
+    if (assessment.auditPending) blockers.push("DISPATCH_AUDIT_PENDING");
+    if (assessment.receiptState === "INCONSISTENT")
+      blockers.push("RECEIPT_MISMATCH");
+    if (assessment.hbCapacityReservation)
+      blockers.push("HB_UPLOAD_CAPACITY_PENDING");
+    if (
+      before.action.status === "AWAITING_RESULT" &&
+      assessment.receiptState === "MATCHED"
+    )
+      blockers.push("WAIT_PROVIDER_VERIFICATION");
     if (!before.product.barcode) blockers.push("PRODUCT_NOT_FOUND");
     if (before.other_open.length) blockers.push("OTHER_OPEN_ACTIONS");
     if (
@@ -192,7 +236,11 @@ class SendingRecoveryService {
       before.product.settingsAutoUpdate !== false
     )
       blockers.push("SKU_AUTOMATION_NOT_GUARDED");
-    if (assessment.candidate && before.product.barcode) {
+    if (
+      assessment.candidate &&
+      !assessment.activeTicket &&
+      before.product.barcode
+    ) {
       try {
         const price = await this.readMarketPrice(
           selectedMarketplace,

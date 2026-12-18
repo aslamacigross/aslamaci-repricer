@@ -1082,6 +1082,12 @@ function Actions({ notify, marketplace }) {
       label: "Hata",
       render: (r) => {
         const detail =
+          (r.status === "SENDING" &&
+          (r.api_response?.dispatch?.outcome === "UNKNOWN" || !r.batch_id)
+            ? "Makbuz doğrulanmadı. Aynı SKU korumada. Sağlayıcı ve kayıt mutabakatı gerekli."
+            : r.status === "AWAITING_RESULT" && r.batch_id
+              ? "Makbuz kayıtlı. Sağlayıcı doğrulaması bekleniyor."
+              : null) ||
           r.error ||
           r.verification_error ||
           (r.api_response?.safety?.failures || [])
@@ -2031,7 +2037,10 @@ function HepsiburadaMetadataImport({ notify }) {
             ["Aynı kalan", summary.unchanged],
             ["Kimlik uyarısı", summary.identityMismatch],
             ["Excel-only", summary.excelOnly],
-            ["Geçerli GTIN gözlendi", summary.validGtinObserved ?? summary.validGtinAccepted],
+            [
+              "Geçerli GTIN gözlendi",
+              summary.validGtinObserved ?? summary.validGtinAccepted,
+            ],
           ].map(([label, value]) => (
             <div className="metric" key={label}>
               <span>{label}</span>

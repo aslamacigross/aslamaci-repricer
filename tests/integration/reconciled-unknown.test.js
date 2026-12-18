@@ -216,7 +216,7 @@ test("late verification cannot mark UNKNOWN as SUCCESS or FAILED", async () => {
   );
   assert.equal(
     await actions.markVerificationFailed(1, "late error", {}),
-    undefined,
+    null,
   );
   assert.deepEqual(await rows(), before);
 });

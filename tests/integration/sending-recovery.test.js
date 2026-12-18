@@ -1,6 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const request = require("supertest");
+const { createDisposablePostgres } = require("../helpers/disposable-postgres");
 const { createPglitePool } = require("../helpers/pglite-pool");
 const {
   SendingRecoveryService,
@@ -23,7 +24,10 @@ async function snapshot() {
   ).rows;
 }
 test.before(async () => {
-  db = await createPglitePool();
+  db =
+    process.env.ASLAMACI_HB_DATABASE === "postgres"
+      ? await createDisposablePostgres()
+      : await createPglitePool();
   await db.query(`
     CREATE TABLE repricer_actions(
       id BIGINT PRIMARY KEY,marketplace TEXT,barcode TEXT,status TEXT,
@@ -31,6 +35,8 @@ test.before(async () => {
       market_price_checked_at TIMESTAMPTZ,batch_checked_at TIMESTAMPTZ,
       expires_at TIMESTAMPTZ,batch_id TEXT,proposed_price NUMERIC,
       verified_at TIMESTAMPTZ,idempotency_key TEXT);
+    ALTER TABLE repricer_actions ADD COLUMN api_response JSONB;
+    CREATE TABLE system_settings(key TEXT PRIMARY KEY,value JSONB);
     CREATE TABLE products(
       marketplace TEXT,barcode TEXT,my_price NUMERIC,min_price NUMERIC,
       calculated_product_cost NUMERIC,calculated_net_profit NUMERIC,
@@ -43,7 +49,9 @@ test.before(async () => {
 });
 test.after(async () => db.end());
 test.beforeEach(async () => {
-  await db.query("TRUNCATE repricer_actions,products,product_settings");
+  await db.query(
+    "TRUNCATE repricer_actions,products,product_settings,system_settings",
+  );
   for (const m of ["TRENDYOL", "HEPSIBURADA"]) {
     await db.query(
       "INSERT INTO products(marketplace,barcode,my_price,min_price,calculated_product_cost,calculated_net_profit,stock_quantity,is_active,locked,auto_update) VALUES($1,'ABC',100,150,90,-10,2,true,false,false)",
@@ -332,4 +340,46 @@ test("authenticated API requires CSRF for preview; no apply route exists", async
     .set("X-CSRF-Token", login.body.csrfToken)
     .send({ actionId: 1 })
     .expect(404);
+});
+
+test("durable ticket and receipt state stay distinct for the same SKU across marketplaces", async () => {
+  await db.query(
+    "UPDATE repricer_actions SET status='AWAITING_RESULT',batch_id='HB-9',api_response=$1::jsonb WHERE id=2",
+    [
+      JSON.stringify({
+        dispatchReceipt: { uploadId: "HB-9" },
+        auditPending: true,
+      }),
+    ],
+  );
+  await db.query(
+    "INSERT INTO system_settings VALUES('price_dispatch_gate_v1',$1::jsonb)",
+    [
+      JSON.stringify({
+        closed: false,
+        tickets: [
+          { actionId: "1", marketplace: "TRENDYOL", phase: "dispatching" },
+        ],
+      }),
+    ],
+  );
+  const ty = (await service.list({ marketplace: "TRENDYOL" })).items[0];
+  const hb = (
+    await service.list({
+      marketplace: "HEPSIBURADA",
+      status: "AWAITING_RESULT",
+    })
+  ).items[0];
+  assert.equal(ty.activeTicket, true);
+  assert.equal(ty.receiptState, "MISSING");
+  assert.equal(hb.activeTicket, false);
+  assert.equal(hb.receiptState, "MATCHED");
+  assert.equal(hb.auditPending, true);
+  const preview = await service.preview({
+    actionId: 1,
+    marketplace: "TRENDYOL",
+  });
+  assert.ok(preview.blockers.includes("DURABLE_DISPATCH_TICKET"));
+  assert.equal(marketCalls.length, 0);
+  assert.equal((await snapshot()).length, 2);
 });

@@ -72,3 +72,20 @@ normal AWAITING_RESULT verification and pricing protections remain unchanged.
 
 The same diagnostic API applies to TY/HB and other selected action IDs. No live
 actions (#54910, #95699, #1118735 or others) are changed by this release.
+
+## R4C operator review
+
+The preview separates an exact durable dispatch ticket from an old action
+with no ticket. A matching batch and dispatch receipt remains under the
+normal provider verification path. A mismatched receipt, audit debt or HB
+capacity reservation requires individual investigation. The read-only API
+also lists AWAITING_RESULT when requested. A current listing GET is supporting
+context and cannot determine a past unreceipted POST.
+
+R1's existing operator-only stopped-worker ticket retirement requires actual
+drain/termination evidence, the exact owner and protected action state. Do
+not retire a ticket on age. A ticket-free historical SENDING record protects
+its SKU and does not by itself require a closed global gate. Do not release
+an ambiguous HB merchant reservation without provider-backed evidence.
+The historical 043 design remains a draft. This package supplies diagnostics
+and defensively handles terminal fixtures. It exposes no closure endpoint.
