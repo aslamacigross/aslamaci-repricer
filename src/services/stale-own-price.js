@@ -1,3 +1,4 @@
+const logger = require("../config/logger");
 const { AppError } = require("../utils/errors");
 
 async function staleUnsentOwnPrice({
@@ -110,8 +111,76 @@ async function assertOrdinaryDispatchSnapshot({
     );
 }
 
+// Reuse the completed sellable-listing GET. A newer sync, another dispatch,
+// or a recent observation of this SKU wins. The natural scheduler alone may
+// generate a new action once it has a fresh competitive snapshot.
+async function observeUnsentOwnPrice(actions, action, price) {
+  if (!price || !["AUTO", "JOB"].includes(action.source) || !actions.costEngine)
+    return;
+  try {
+    await actions.withTransaction(async (client) => {
+      // Lock only the affected product, then recheck the cooldown using a new
+      // statement snapshot after any competing observer commits.
+      const row = await client.query(
+        "SELECT 1 FROM products WHERE marketplace=$1 AND barcode=$2 FOR UPDATE",
+        [action.marketplace, action.barcode],
+      );
+      if (!row.rowCount) return;
+      const updated = await client.query(
+        `UPDATE products p
+         SET my_price=$5, buybox_updated_at=NULL, updated_at=NOW()
+         WHERE p.marketplace=$1 AND p.barcode=$2 AND p.my_price=$4
+           AND p.is_active AND p.on_sale AND NOT p.locked
+           AND p.stock_quantity>0
+           AND EXISTS (SELECT 1 FROM product_settings ps
+             WHERE ps.marketplace=p.marketplace AND ps.barcode=p.barcode
+               AND ps.mode='AUTOMATIC' AND COALESCE(ps.auto_update,p.auto_update)
+               AND NOT COALESCE(ps.blacklisted,FALSE))
+           AND EXISTS (SELECT 1 FROM repricer_actions a
+             WHERE a.id=$3 AND a.marketplace=p.marketplace AND a.barcode=p.barcode
+               AND a.status='STALE' AND a.batch_id IS NULL AND a.sent_at IS NULL
+               AND a.verified_at IS NULL AND a.market_price_before=$5
+               AND a.api_response IS NULL)
+           AND NOT EXISTS (SELECT 1 FROM repricer_actions a
+             WHERE a.marketplace=p.marketplace AND a.barcode=p.barcode AND a.id<>$3
+               AND (a.status IN ('SENDING','AWAITING_RESULT')
+                 OR (a.status='STALE'
+                   AND a.updated_at > NOW()-INTERVAL '1 minute'
+                   AND a.api_response ? 'ownPriceObservation')))`,
+        [
+          action.marketplace,
+          action.barcode,
+          action.id,
+          action.old_price,
+          price,
+        ],
+      );
+      if (!updated.rowCount) return;
+      await actions.costEngine.recalculate(
+        action.barcode,
+        client,
+        action.marketplace,
+      );
+      await client.query(
+        `UPDATE repricer_actions SET api_response=jsonb_build_object(
+          'ownPriceObservation',jsonb_build_object('price',$2::numeric,'observedAt',market_price_checked_at))
+         WHERE id=$1`,
+        [action.id, price],
+      );
+    });
+  } catch (error) {
+    // Normal listing sync still recovers a STALE action if the observation
+    // cannot be written. The old decision never becomes sendable again.
+    logger.warn(
+      { err: error.code || error.name, actionId: action.id },
+      "Own listing observation could not be saved",
+    );
+  }
+}
+
 module.exports = {
   staleUnsentOwnPrice,
   dispatchSnapshot,
+  observeUnsentOwnPrice,
   assertOrdinaryDispatchSnapshot,
 };

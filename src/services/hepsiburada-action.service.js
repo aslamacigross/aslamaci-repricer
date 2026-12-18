@@ -1,5 +1,6 @@
 const {
   staleUnsentOwnPrice,
+  observeUnsentOwnPrice,
   dispatchSnapshot,
   assertOrdinaryDispatchSnapshot,
 } = require("./stale-own-price");
@@ -689,6 +690,7 @@ class HepsiburadaActionService {
 
     const { locked, product } = preparation;
     let dispatchStarted = false;
+    let driftPrice;
     let submission;
     let floorPreflight;
     let cashPreflight;
@@ -708,6 +710,18 @@ class HepsiburadaActionService {
         Boolean(locked.safety_checks?.hbFloorRecovery),
       );
       await this.actions.recordMarketPreflight(id, marketPrice);
+      if (
+        marketPrice > 0 &&
+        marketPrice !== roundMoney(locked.old_price) &&
+        matchesOwnListing(product, listing) &&
+        listing.isSalable !== false &&
+        listingStock(listing) > 0 &&
+        !locked.safety_checks?.hbFloorRecovery &&
+        !locked.safety_checks?.hbPilot &&
+        !locked.safety_checks?.hbCash &&
+        (this.repricer.hbCashEconomy?.policy().mode ?? "OFF") === "OFF"
+      )
+        driftPrice = marketPrice;
       if (marketPrice <= 0 || marketPrice !== roundMoney(locked.old_price))
         throw new AppError(
           "Hepsiburada güncel fiyatı aksiyonun beklediği fiyatla eşleşmiyor",
@@ -908,6 +922,8 @@ class HepsiburadaActionService {
           client,
         );
       });
+      if (error.code === "MARKET_PRICE_MISMATCH")
+        await observeUnsentOwnPrice(this.actions, locked, driftPrice);
       throw error;
     }
     const submissionProvenance = priceUploadProvenance({

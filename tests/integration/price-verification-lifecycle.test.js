@@ -122,7 +122,12 @@ test.beforeEach(async () => {
       await ty.onRead?.();
       return ty.missing
         ? null
-        : { barcode: "VERIFY", salePrice: ty.price, listPrice: ty.price };
+        : {
+            barcode: "VERIFY",
+            salePrice: ty.price,
+            listPrice: ty.price,
+            quantity: 10,
+          };
     },
     updatePrices: async () => {
       posts.TRENDYOL++;
@@ -1718,4 +1723,60 @@ for (const marketplace of ["TRENDYOL", "HEPSIBURADA"]) {
       assert.equal(posts[marketplace], 0);
     });
   }
+}
+
+for (const marketplace of ["TRENDYOL", "HEPSIBURADA"]) {
+  test(`${marketplace}: reuse exact final GET, preserve newer cache, and bound same-SKU observations`, async () => {
+    const first = await driftFixture(marketplace);
+    let reads = 0;
+    let recomputes = 0;
+    provider[marketplace].onRead = async () => {
+      reads++;
+    };
+    actions.costEngine = {
+      async recalculate(barcode, client, scope) {
+        assert.equal(barcode, "VERIFY");
+        assert.equal(scope, marketplace);
+        const snapshot = await products.get(barcode, scope, client);
+        assert.equal(Number(snapshot.my_price), 90);
+        recomputes++;
+      },
+    };
+    provider[marketplace].price = 90;
+    await assert.rejects(executors[marketplace].apply(first.id, "worker"), {
+      code: "MARKET_PRICE_MISMATCH",
+    });
+    const observation = await products.get("VERIFY", marketplace);
+    assert.equal(Number(observation.my_price), 90);
+    assert.equal(observation.buybox_updated_at, null);
+    assert.equal(observation.last_price_change_at, null);
+    assert.equal(
+      Number(
+        (await actions.get(first.id)).api_response.ownPriceObservation.price,
+      ),
+      90,
+    );
+    assert.equal((await generate(marketplace)).created, 0);
+    await db.query(
+      "UPDATE products SET buybox_price=90,buybox_updated_at=NOW() WHERE marketplace=$1",
+      [marketplace],
+    );
+    const next = (await generate(marketplace)).items[0];
+    assert.equal(Number(next.old_price), 90);
+    assert.equal(Number(next.proposed_price), 105);
+    assert.equal(next.approved_by, null);
+    await approval.approve(next.id, "new-approval");
+    provider[marketplace].price = 89;
+    await assert.rejects(executors[marketplace].apply(next.id, "worker"), {
+      code: "MARKET_PRICE_MISMATCH",
+    });
+    assert.equal(
+      Number((await products.get("VERIFY", marketplace)).my_price),
+      90,
+    );
+    assert.equal((await actions.get(next.id)).status, "STALE");
+    assert.equal(posts[marketplace], 0);
+    assert.equal(reads, 2);
+    assert.equal(recomputes, 1);
+  });
 }

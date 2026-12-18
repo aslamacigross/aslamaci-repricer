@@ -1,5 +1,6 @@
 const {
   staleUnsentOwnPrice,
+  observeUnsentOwnPrice,
   dispatchSnapshot,
   assertOrdinaryDispatchSnapshot,
 } = require("./stale-own-price");
@@ -544,6 +545,7 @@ class ActionService {
     }
     const locked = preparation.locked;
     let dispatchStarted = false;
+    let driftPrice;
     let response;
     let batchId;
     try {
@@ -564,6 +566,16 @@ class ActionService {
         );
       const marketPrice = roundMoney(marketProduct.salePrice);
       await this.actions.recordMarketPreflight(id, marketPrice);
+      if (
+        marketPrice > 0 &&
+        marketPrice !== roundMoney(locked.old_price) &&
+        String(marketProduct.barcode) === String(locked.barcode) &&
+        marketProduct.archived !== true &&
+        marketProduct.approved !== false &&
+        marketProduct.onSale !== false &&
+        Number(marketProduct.quantity) > 0
+      )
+        driftPrice = marketPrice;
       if (marketPrice <= 0 || marketPrice !== roundMoney(locked.old_price))
         throw new AppError(
           "Trendyol'daki güncel fiyat aksiyonun beklediği fiyatla eşleşmiyor",
@@ -658,6 +670,8 @@ class ActionService {
         entityId: String(id),
         after: { code: error.code || "PRICE_ACTION_FAILED" },
       });
+      if (error.code === "MARKET_PRICE_MISMATCH")
+        await observeUnsentOwnPrice(this.actions, locked, driftPrice);
       throw error;
     }
     const receipt = {
