@@ -1411,3 +1411,134 @@ test("HB gate closes after capacity claim without sending or holding the slot", 
     actions.withTransaction((client) => backpressure.reserve(client)),
   );
 });
+
+test("R4D: repeated commercial decision never queues a completed action", async (t) => {
+  const { createContainer } = require("../../src/container");
+  const [sameDecision] = await repricer.preview("VERIFY", "TRENDYOL");
+  t.mock.method(repricer, "preview", async () => [sameDecision]);
+  const first = await submitted("TRENDYOL");
+  provider.TRENDYOL.status = "SUCCESS";
+  provider.TRENDYOL.price = Number(first.proposed_price);
+  await learning.TRENDYOL.verifyPendingActions(first.id);
+  const receipt = await actions.get(first.id);
+  assert.equal(receipt.status, "SUCCESS");
+  assert.ok(receipt.api_response.dispatchReceipt);
+
+  const container = createContainer({
+    db,
+    actions,
+    products,
+    repricer,
+    actionService: approval,
+    learning: learning.TRENDYOL,
+  });
+  let queries = 0;
+  const query = db.query.bind(db);
+  const connect = db.connect.bind(db);
+  t.mock.method(db, "query", (...args) => {
+    queries++;
+    return query(...args);
+  });
+  t.mock.method(db, "connect", async () => {
+    const client = await connect();
+    return {
+      query: (...args) => {
+        queries++;
+        return client.query(...args);
+      },
+      release: () => client.release(),
+    };
+  });
+  const apply = t.mock.method(approval, "apply");
+  let jobErrors = 0;
+  let queued = 0;
+  for (let cycle = 0; cycle < 200; cycle++) {
+    const result = await container.jobService.handlers["run-auto-repricer"]();
+    jobErrors += result.metadata.itemErrors.length;
+    queued += result.processed;
+  }
+  const measurement = {
+    cycles: 200,
+    queries,
+    queued,
+    applyCalls: apply.mock.callCount(),
+    jobErrors,
+    additionalMockPosts: posts.TRENDYOL - 1,
+  };
+  t.diagnostic(JSON.stringify(measurement));
+  assert.equal(measurement.applyCalls, 0);
+  assert.equal(queued, 0);
+  assert.equal(jobErrors, 0);
+  assert.equal(posts.TRENDYOL, 1);
+  assert.deepEqual(
+    (await actions.get(first.id)).api_response,
+    receipt.api_response,
+  );
+
+  repricer.preview.mock.restore();
+  await db.query(
+    `UPDATE products SET buybox_price=930,rank=2,buybox_updated_at=NOW()
+       WHERE marketplace='TRENDYOL' AND barcode='VERIFY'`,
+  );
+  const next = await container.jobService.handlers["run-auto-repricer"]();
+  assert.equal(next.successful, 1, JSON.stringify(next));
+  assert.equal(posts.TRENDYOL, 2);
+  const current = await actions.findOpen("VERIFY", db, null, "TRENDYOL");
+  assert.equal(current.status, "AWAITING_RESULT");
+  assert.notEqual(current.idempotency_key, first.idempotency_key);
+  assert.notEqual(current.proposed_price, first.proposed_price);
+  assert.equal(posts.HEPSIBURADA, 0);
+});
+
+test("R4D: concurrent generation queues only the inserted action and stale apply stays guarded", async (t) => {
+  if (!raw.realPostgres) return t.skip("requires separate PostgreSQL sessions");
+  const [preview] = await repricer.preview("VERIFY", "TRENDYOL");
+  t.mock.method(repricer, "preview", async () => [preview]);
+  const findOpen = actions.findOpen.bind(actions);
+  let checked = 0;
+  let finishChecks;
+  const bothChecked = new Promise((resolve) => {
+    finishChecks = resolve;
+  });
+  const openCheck = t.mock.method(actions, "findOpen", async (...args) => {
+    const existing = await findOpen(...args);
+    if (++checked === 2) finishChecks();
+    await bothChecked;
+    return existing;
+  });
+
+  const generated = await Promise.all([
+    generate("TRENDYOL"),
+    generate("TRENDYOL"),
+  ]);
+  openCheck.mock.restore();
+  const [newAction] = generated.flatMap((result) => result.items);
+  assert.equal(
+    generated.reduce((total, result) => total + result.created, 0),
+    1,
+  );
+  assert.equal(
+    generated.flatMap((result) => result.skippedItems)[0].reason,
+    "IDEMPOTENT_DECISION",
+  );
+  const decisions = await db.query(
+    "SELECT COUNT(*)::int AS count FROM repricer_decisions WHERE action_id=$1",
+    [newAction.id],
+  );
+  assert.equal(decisions.rows[0].count, 1);
+  await approval.approve(newAction.id, "isolated-test");
+  const applied = await Promise.allSettled([
+    approval.apply(newAction.id, "worker-a"),
+    approval.apply(newAction.id, "worker-b"),
+  ]);
+  assert.equal(
+    applied.filter((result) => result.status === "fulfilled").length,
+    1,
+  );
+  const rejected = applied.find((result) => result.status === "rejected");
+  assert.equal(rejected.reason.code, "DUPLICATE_APPLY");
+  const stored = await actions.get(newAction.id);
+  assert.equal(stored.status, "AWAITING_RESULT");
+  assert.ok(stored.api_response.dispatchReceipt);
+  assert.equal(posts.TRENDYOL, 1);
+});

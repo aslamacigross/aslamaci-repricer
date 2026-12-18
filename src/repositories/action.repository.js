@@ -241,7 +241,20 @@ class ActionRepository {
     });
   }
 
-  async create(input, client = this.db) {
+  create(input, client = this.db) {
+    return this.#insert(input, client, true);
+  }
+
+  // Generation treats a collision as a skipped decision. Other callers retain
+  // the existing row-returning contract for manual actions and reversals.
+  createForGeneration(input, client = this.db) {
+    return this.#insert(input, client, false);
+  }
+
+  async #insert(input, client, returnExisting) {
+    const conflict = returnExisting
+      ? "DO UPDATE SET updated_at=repricer_actions.updated_at"
+      : "DO NOTHING";
     return (
       await client.query(
         `INSERT INTO repricer_actions(
@@ -249,7 +262,7 @@ class ActionRepository {
         idempotency_key,min_price,buybox_before,rank_before,second_price,third_price,expected_profit,
         expected_margin,safety_checks,expires_at,net_profit_before,target_rank,reverts_action_id
        ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19::jsonb,$20,$21,$22,$23)
-       ON CONFLICT(idempotency_key) DO UPDATE SET updated_at=repricer_actions.updated_at RETURNING *`,
+       ON CONFLICT(idempotency_key) ${conflict} RETURNING *`,
         [
           input.marketplace || "TRENDYOL",
           input.barcode,
