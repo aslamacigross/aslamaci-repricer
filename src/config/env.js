@@ -115,7 +115,7 @@ const env = {
   globalMaxPriceChangePct: number(process.env.GLOBAL_MAX_PRICE_CHANGE_PCT, 15),
   globalMaxDailyDecreasePct: number(
     process.env.GLOBAL_MAX_DAILY_DECREASE_PCT,
-    5,
+    0,
   ),
   minPriceChangeTl: number(process.env.MIN_PRICE_CHANGE_TL, 5),
   logRetentionDays: number(process.env.LOG_RETENTION_DAYS, 90),

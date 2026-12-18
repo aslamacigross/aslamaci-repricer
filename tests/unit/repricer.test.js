@@ -172,7 +172,7 @@ test("tek islem limiti sifirsa minimum fiyat korunarak hedefe tek seferde gider"
   });
   assert.ok(!safety.failures.includes("SINGLE_CHANGE_LIMIT"));
 });
-test("tek islem limiti uygulanir, gunluk toplam degisim limiti bloklamaz", () => {
+test("tek işlem ve otomatik günlük düşüş limitleri birbirinden bağımsızdır", () => {
   const stepped = proposePrice(
     { ...base, my_price: 1000, min_price: 500, rank: 2, buybox_price: 700 },
     {
@@ -223,7 +223,7 @@ test("tek islem limiti uygulanir, gunluk toplam degisim limiti bloklamaz", () =>
     proposal: wideMoveProposal,
     today: { actionCount: 0, dayStartPrice: 1000 },
   });
-  assert.ok(!wideMove.failures.includes("DAILY_CHANGE_LIMIT"));
+  assert.ok(wideMove.failures.includes("DAILY_CHANGE_LIMIT"));
   assert.ok(!wideMove.failures.includes("SINGLE_CHANGE_LIMIT"));
 });
 test("yukari yonlu fiyat artisi limitsiz ayarda yuzde limitine takilmaz", () => {
@@ -837,4 +837,36 @@ test("desteklenmeyen pazaryeri repricer tarafinda fail-closed reddedilir", async
     service.preview(undefined, "N11"),
     (error) => error.code === "MARKETPLACE_NOT_SUPPORTED",
   );
+});
+
+test("daily percentage limit preserves zero, bounds automatic cuts, and leaves economic guards on", () => {
+  const run = (
+    limit,
+    target,
+    { manual = false, baseline, minimum = 800 } = {},
+  ) =>
+    safetyCheck({
+      product: { ...base, my_price: 940, min_price: minimum },
+      settings: { ...settings, minimum_profit_tl: 10 },
+      global: {
+        repricerEnabled: true,
+        minChangeTl: 0,
+        maxDailyDecreasePct: limit,
+      },
+      proposal: { proposedPrice: target, expectedProfit: 20 },
+      today: { automaticDayStartPrice: baseline },
+      manual,
+    }).failures;
+  assert.ok(run(5, 890).includes("DAILY_CHANGE_LIMIT"));
+  assert.ok(!run(0, 890, { baseline: 1000 }).includes("DAILY_CHANGE_LIMIT"));
+  assert.ok(!run(100, 890, { baseline: 1000 }).includes("DAILY_CHANGE_LIMIT"));
+  assert.ok(run(5, 935, { baseline: 1000 }).includes("DAILY_CHANGE_LIMIT"));
+  assert.ok(
+    !run(5, 935, { baseline: 1000, manual: true }).includes(
+      "DAILY_CHANGE_LIMIT",
+    ),
+  );
+  assert.ok(!run(5, 940 * 0.95).includes("DAILY_CHANGE_LIMIT"));
+  assert.ok(!run(5, 945, { baseline: 1100 }).includes("DAILY_CHANGE_LIMIT"));
+  assert.ok(run(0, 890, { minimum: 910 }).includes("BELOW_MIN_PRICE"));
 });

@@ -173,6 +173,7 @@ class HepsiburadaActionService {
       const today = {
         actionCount: stats.action_count,
         dayStartPrice: stats.day_start_price,
+        automaticDayStartPrice: stats.automatic_day_start_price,
       };
       if (action.safety_checks?.hbFloorRecovery) {
         if (!this.hbFloorRecovery?.enabled)
@@ -332,6 +333,7 @@ class HepsiburadaActionService {
       const today = {
         actionCount: stats.action_count,
         dayStartPrice: stats.day_start_price,
+        automaticDayStartPrice: stats.automatic_day_start_price,
       };
       let proposal = {
         ...proposePrice(current, settings),
@@ -575,6 +577,7 @@ class HepsiburadaActionService {
         today: {
           actionCount: today.action_count,
           dayStartPrice: today.day_start_price,
+          automaticDayStartPrice: today.automatic_day_start_price,
         },
       });
       if (locked.safety_checks?.hbFloorRecovery) {
@@ -592,6 +595,7 @@ class HepsiburadaActionService {
           today: {
             actionCount: today.action_count,
             dayStartPrice: today.day_start_price,
+            automaticDayStartPrice: today.automatic_day_start_price,
           },
           action: locked,
           queryable: client,
@@ -734,6 +738,7 @@ class HepsiburadaActionService {
             today: {
               actionCount: today.action_count,
               dayStartPrice: today.day_start_price,
+              automaticDayStartPrice: today.automatic_day_start_price,
             },
           }));
         const state = await this.actions.get(id);

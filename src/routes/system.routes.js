@@ -560,6 +560,18 @@ function systemRoutes({
             "VALIDATION_ERROR",
           );
         if (
+          key === "global_max_daily_decrease_pct" &&
+          ((typeof value !== "number" &&
+            (typeof value !== "string" || !value.trim())) ||
+            !Number.isFinite(Number(value)) ||
+            Number(value) > 100)
+        )
+          throw new AppError(
+            "Günlük fiyat düşüşü 0–100 arasında olmalı",
+            400,
+            "VALIDATION_ERROR",
+          );
+        if (
           numeric.has(key) &&
           (!Number.isFinite(Number(value)) ||
             Number(value) < 0 ||
@@ -572,7 +584,13 @@ function systemRoutes({
           );
       }
       for (const [key, value] of Object.entries(input)) {
-        changed.push(await settings.set(key, value, req.user.username));
+        changed.push(
+          await settings.set(
+            key,
+            key === "global_max_daily_decrease_pct" ? Number(value) : value,
+            req.user.username,
+          ),
+        );
         if (key === "service_fee" || key === "service_fee_trendyol") {
           await settings.applyServiceFeeToProducts(Number(value), "TRENDYOL");
           recalculateMarketplaces.add("TRENDYOL");

@@ -1877,7 +1877,10 @@ function Settings({ notify, setDryRun, marketplace }) {
             ["default_price_cut_tl", "Varsayılan fiyat kırma"],
             ["default_max_increase_tl", "Varsayılan maksimum artış"],
             ["global_max_price_change_pct", "Maksimum değişim %"],
-            ["global_max_daily_decrease_pct", "Aşağı yönlü günlük maksimum %"],
+            [
+              "global_max_daily_decrease_pct",
+              "Otomatik günlük düşüş % (0: kapalı)",
+            ],
             [serviceFeeKey, `${marketplaceLabel} hizmet bedeli`],
             ["buybox_max_age_minutes", "Buybox veri yaşı (dk)"],
             ["product_sync_cron_minutes", "Ürün sync sıklığı (dk)"],
@@ -1894,7 +1897,14 @@ function Settings({ notify, setDryRun, marketplace }) {
                   form[key] ?? (key === serviceFeeKey ? legacyServiceFee : "")
                 }
                 onChange={(e) =>
-                  setForm({ ...form, [key]: Number(e.target.value) })
+                  setForm({
+                    ...form,
+                    [key]:
+                      key === "global_max_daily_decrease_pct" &&
+                      e.target.value === ""
+                        ? ""
+                        : Number(e.target.value),
+                  })
                 }
               />
             </Field>
@@ -2027,7 +2037,10 @@ function HepsiburadaMetadataImport({ notify }) {
             ["Aynı kalan", summary.unchanged],
             ["Kimlik uyarısı", summary.identityMismatch],
             ["Excel-only", summary.excelOnly],
-            ["Geçerli GTIN gözlendi", summary.validGtinObserved ?? summary.validGtinAccepted],
+            [
+              "Geçerli GTIN gözlendi",
+              summary.validGtinObserved ?? summary.validGtinAccepted,
+            ],
           ].map(([label, value]) => (
             <div className="metric" key={label}>
               <span>{label}</span>
