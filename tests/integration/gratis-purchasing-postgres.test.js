@@ -235,6 +235,15 @@ test(
       assert.equal(breakdown.mappings[0].unit_cost, null);
       assert.equal(breakdown.product.data_complete, false);
       assert.equal(breakdown.product.calculated_product_cost, null);
+      const page = await products.list({
+        marketplace: "HEPSIBURADA",
+        page: 1,
+        limit: 10,
+      });
+      assert.equal(page.items[0].data_status, "SUPPLIER_COST_UNKNOWN");
+      assert.equal(page.items[0].min_price, null);
+      assert.equal(page.items[0].calculated_product_cost, null);
+
       assert.equal(
         (
           await db.query(
@@ -244,6 +253,18 @@ test(
         ).rows[0].c,
         0,
       );
+      const recipe = await operations.preview("REPLACE_PRODUCT_COST_RECIPE", {
+        marketplace: "HEPSIBURADA",
+        barcode: "G-UNKNOWN",
+        components: [
+          {
+            costItemId: Number(breakdown.mappings[0].cost_item_id),
+            quantity: 1,
+          },
+        ],
+      });
+      assert.equal(recipe.impact.currentTotals.cost, null);
+      assert.equal(recipe.impact.proposedTotals.cost, null);
       await assert.rejects(migrate("down", db), /contains null values/);
       assert.equal(
         (

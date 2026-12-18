@@ -3124,11 +3124,27 @@ class CostIntegrityService {
 
   _resolvedMappingPricing(item, quantity, selectedOffer) {
     if (
+      item.price_source === "GRATIS" &&
+      (!selectedOffer ||
+        selectedOffer.supplier_code !== "GRATIS" ||
+        selectedOffer.availability !== "AVAILABLE" ||
+        selectedOffer.raw_data?.historical_price_only ||
+        !(Number(selectedOffer.current_price) > 0) ||
+        Date.parse(selectedOffer.last_seen_at) <
+          Date.now() - 30 * 24 * 60 * 60 * 1000)
+    )
+      return {
+        unitCost: null,
+        effectiveUnitCost: null,
+        tier: null,
+        offer: selectedOffer || null,
+      };
+    if (
       !selectedOffer ||
       !["BIZIM_MARKET", "GRATIS"].includes(selectedOffer.supplier_code)
     )
       return {
-        unitCost: Number(item.unit_cost),
+        unitCost: item.unit_cost == null ? null : Number(item.unit_cost),
         effectiveUnitCost: null,
         tier: null,
         offer: selectedOffer || null,
@@ -3435,23 +3451,27 @@ class CostIntegrityService {
       proposed.push({
         itemName: item.item_name,
         quantity,
-        unitCost: Number(pricing.unitCost),
+        unitCost: pricing.unitCost == null ? null : Number(pricing.unitCost),
         unitDesi: Number(item.unit_desi || 0),
-        lineCost: quantity * Number(pricing.unitCost),
+        lineCost:
+          pricing.unitCost == null ? null : quantity * Number(pricing.unitCost),
       });
     }
     const current = mappings.map((row) => {
       const item = currentItems.find(
         (candidate) => candidate.item_code === row.cost_item_code,
       );
+      const source = offerByItem.get(Number(item.id));
+      const price =
+        item.price_source === "GRATIS"
+          ? this._resolvedMappingPricing(item, row.quantity, source).unitCost
+          : (row.effective_unit_cost ?? item.unit_cost);
       return {
         itemName: item.item_name,
         quantity: Number(row.quantity),
-        unitCost: Number(row.effective_unit_cost ?? item.unit_cost),
+        unitCost: price == null ? null : Number(price),
         unitDesi: Number(item.unit_desi || 0),
-        lineCost:
-          Number(row.quantity) *
-          Number(row.effective_unit_cost ?? item.unit_cost),
+        lineCost: price == null ? null : Number(row.quantity) * Number(price),
       };
     });
     // Match CostEngine's NUMERIC arithmetic and CEIL; float accumulation can
@@ -3460,14 +3480,15 @@ class CostIntegrityService {
       const result = (
         await queryable.query(
           `SELECT
-        COALESCE(SUM((value->>'quantity')::numeric*(value->>'unitCost')::numeric),0) cost,
+        CASE WHEN COUNT(*) FILTER (WHERE value->>'unitCost' IS NULL)>0 THEN NULL
+          ELSE COALESCE(SUM((value->>'quantity')::numeric*(value->>'unitCost')::numeric),0) END cost,
         COALESCE($2::numeric,CEIL(COALESCE(SUM((value->>'quantity')::numeric*(value->>'unitDesi')::numeric),0))) effective_desi
         FROM jsonb_array_elements($1::jsonb)`,
           [JSON.stringify(rows), product.manual_desi_override],
         )
       ).rows[0];
       return {
-        cost: Number(result.cost),
+        cost: result.cost == null ? null : Number(result.cost),
         effectiveDesi: Number(result.effective_desi),
       };
     };

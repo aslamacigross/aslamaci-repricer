@@ -103,7 +103,15 @@ class ProductRepository {
     );
     params.push(limit, offset);
     const data = await this.db.query(
-      `SELECT p.*, COALESCE(ps.strategy, 'Manuel') AS strategy, COALESCE(ps.mode, 'MANUAL') AS repricer_mode,
+      `SELECT p.*, (p.data_complete AND NOT gratis.unknown) AS data_complete,
+              CASE WHEN gratis.unknown THEN 'SUPPLIER_COST_UNKNOWN' ELSE p.data_status END AS data_status,
+              CASE WHEN NOT gratis.unknown THEN p.calculated_product_cost END AS calculated_product_cost,
+              CASE WHEN NOT gratis.unknown THEN p.calculated_total_cost END AS calculated_total_cost,
+              CASE WHEN NOT gratis.unknown THEN p.calculated_net_profit END AS calculated_net_profit,
+              CASE WHEN NOT gratis.unknown THEN p.calculated_net_margin END AS calculated_net_margin,
+              CASE WHEN NOT gratis.unknown THEN p.calculated_min_price END AS calculated_min_price,
+              CASE WHEN NOT gratis.unknown THEN p.min_price END AS min_price,
+              COALESCE(ps.strategy, 'Manuel') AS strategy, COALESCE(ps.mode, 'MANUAL') AS repricer_mode,
               COALESCE(ps.blacklisted, FALSE) AS blacklisted,
               COALESCE(rl.learned_price_cut_tl, 0) AS learned_price_cut_tl,
               la.action AS last_action,la.status AS last_action_status,
@@ -116,6 +124,7 @@ class ProductRepository {
          WHERE ra.marketplace=p.marketplace AND ra.barcode=p.barcode
          ORDER BY created_at DESC LIMIT 1
        ) la ON TRUE
+       CROSS JOIN LATERAL (SELECT ${blockedGratisCostSql("p")} AS unknown) gratis
        WHERE ${where.join(" AND ")} ORDER BY ${sort} ${direction} NULLS LAST
        LIMIT $${params.length - 1} OFFSET $${params.length}`,
       params,
@@ -191,6 +200,12 @@ class ProductRepository {
       await queryable.query(
         `SELECT p.*, (p.data_complete AND NOT gratis.unknown) AS data_complete,
               CASE WHEN gratis.unknown THEN 'SUPPLIER_COST_UNKNOWN' ELSE p.data_status END AS data_status,
+              CASE WHEN NOT gratis.unknown THEN p.calculated_product_cost END AS calculated_product_cost,
+              CASE WHEN NOT gratis.unknown THEN p.calculated_total_cost END AS calculated_total_cost,
+              CASE WHEN NOT gratis.unknown THEN p.calculated_net_profit END AS calculated_net_profit,
+              CASE WHEN NOT gratis.unknown THEN p.calculated_net_margin END AS calculated_net_margin,
+              CASE WHEN NOT gratis.unknown THEN p.calculated_min_price END AS calculated_min_price,
+              CASE WHEN NOT gratis.unknown THEN p.min_price END AS min_price,
               row_to_json(ps) AS settings, row_to_json(rl) AS learning
        FROM products p
        LEFT JOIN product_settings ps ON ps.marketplace=p.marketplace AND ps.barcode=p.barcode

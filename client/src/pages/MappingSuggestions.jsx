@@ -1943,7 +1943,7 @@ function SupplierPricePool({ supplierCode, notify }) {
     {
       key: "current_price",
       label: "Güncel fiyat",
-      render: (row) => money(row.current_price),
+      render: (row) => row.current_price == null ? "Bilinmiyor" : money(row.current_price),
     },
     ...(supplierCode === "ROSSMANN"
       ? [
@@ -2013,7 +2013,7 @@ function SupplierPricePool({ supplierCode, notify }) {
       key: "price_change",
       label: "Değişim",
       render: (row) =>
-        row.previous_price
+        row.previous_price != null && row.current_price != null
           ? money(Number(row.current_price) - Number(row.previous_price))
           : "-",
     },
