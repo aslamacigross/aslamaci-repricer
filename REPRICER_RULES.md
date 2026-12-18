@@ -85,7 +85,11 @@ Bekleyen aksiyonun fiyatı panelde değiştirilebilir. Düzenleme minimum fiyat�
 
 - `global_dry_run = true`
 - `global_repricer_enabled = false`
-- `global_max_daily_decrease_pct = 5`
+- `global_max_daily_decrease_pct`: 0 yüzdesel günlük düşüş sınırını kapatır. Pozitif değer,
+  İstanbul günü içinde SKU'nun makbuzlu ilk otomatik fiyat işleminin önceki fiyatına
+  göre bir alt sınır belirler. İlk otomatik düşüşte referans güncel fiyattır.
+  Manuel fiyat işlemleri günlük otomatik limit hesabına girmez. Minimum fiyat
+  ve minimum kâr kontrolleri uygulanmaya devam eder. Mevcut kayıtlar korunur.
 - `global_unlimited_increase = true`
 - Ürün `auto_update = false` varsayılanı
 

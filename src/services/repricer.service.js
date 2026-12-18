@@ -32,7 +32,7 @@ class RepricerService {
       maxDailyDecreasePct:
         stored.global_max_daily_decrease_pct ??
         env.globalMaxDailyDecreasePct ??
-        5,
+        0,
       unlimitedIncrease: stored.global_unlimited_increase ?? true,
       minChangeTl: env.minPriceChangeTl,
       buyboxMaxAgeMinutes:
@@ -165,6 +165,7 @@ class RepricerService {
         today: {
           actionCount: today.action_count,
           dayStartPrice: today.day_start_price,
+          automaticDayStartPrice: today.automatic_day_start_price,
         },
       });
       if (floorBatches.has(product.barcode)) {
@@ -186,6 +187,7 @@ class RepricerService {
             today: {
               actionCount: today.action_count,
               dayStartPrice: today.day_start_price,
+              automaticDayStartPrice: today.automatic_day_start_price,
             },
             batch,
           });
@@ -511,6 +513,7 @@ class RepricerService {
       today: {
         actionCount: today.action_count,
         dayStartPrice: today.day_start_price,
+        automaticDayStartPrice: today.automatic_day_start_price,
       },
     });
     if (

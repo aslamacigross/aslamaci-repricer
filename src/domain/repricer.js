@@ -352,6 +352,16 @@ function safetyCheck(context) {
     failures.push("BUYBOX_STALE");
   if (proposed < current && changePct > maxSingleChangePct)
     failures.push("SINGLE_CHANGE_LIMIT");
+  const maxDailyDecreasePct = parseNumber(global.maxDailyDecreasePct, 0);
+  const automaticDayStart =
+    parseNumber(today.automaticDayStartPrice, current) || current;
+  if (
+    !manual &&
+    proposed < current &&
+    maxDailyDecreasePct > 0 &&
+    proposed + 1e-8 < automaticDayStart * (1 - maxDailyDecreasePct / 100)
+  )
+    failures.push("DAILY_CHANGE_LIMIT");
   if (
     !automaticRecovery &&
     parseNumber(today.actionCount) >=

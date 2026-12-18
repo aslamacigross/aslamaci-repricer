@@ -737,7 +737,14 @@ class ActionRepository {
            WHERE first_action.marketplace=$2 AND first_action.barcode=$1
              AND first_action.created_at>=CURRENT_DATE
              AND first_action.status IN('SENT','SUCCESS','AWAITING_RESULT')
-           ORDER BY first_action.created_at LIMIT 1) day_start_price
+           ORDER BY first_action.created_at LIMIT 1) day_start_price,
+          (SELECT first_auto.old_price FROM repricer_actions first_auto
+           WHERE first_auto.marketplace=$2 AND first_auto.barcode=$1
+             AND first_auto.source IN('AUTO','JOB')
+             AND first_auto.status IN('SENT','SUCCESS','AWAITING_RESULT','REVERTED')
+             AND first_auto.sent_at >= DATE_TRUNC('day',NOW() AT TIME ZONE 'Europe/Istanbul')
+                                        AT TIME ZONE 'Europe/Istanbul'
+           ORDER BY first_auto.sent_at,first_auto.id LIMIT 1) automatic_day_start_price
        FROM repricer_actions WHERE marketplace=$2 AND barcode=$1
          AND created_at>=CURRENT_DATE
          AND status IN('SENT','SUCCESS','AWAITING_RESULT')`,

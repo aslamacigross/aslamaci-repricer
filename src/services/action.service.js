@@ -506,6 +506,7 @@ class ActionService {
         today: {
           actionCount: today.action_count,
           dayStartPrice: today.day_start_price,
+          automaticDayStartPrice: today.automatic_day_start_price,
         },
       });
       const hardFailures = safety.failures.filter((code) => code !== "DRY_RUN");
