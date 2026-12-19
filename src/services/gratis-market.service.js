@@ -309,9 +309,10 @@ class GratisMarketService {
               },
             );
           }
+          const pageObservedAt = this.now().toISOString();
           for (const product of result.products) {
             productsObserved++;
-            const row = productRow(product, { observedAt });
+            const row = productRow(product, { observedAt: pageObservedAt });
             if (!row) continue;
             categorySeen.add(row.source_key);
             rows.set(row.source_key, row);

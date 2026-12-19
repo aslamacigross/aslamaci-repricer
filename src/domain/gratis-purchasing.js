@@ -5,6 +5,7 @@ const DEFAULT_GRATIS_PREFERENCE = Object.freeze({
   useEligiblePrices: true,
 });
 const MEMBERSHIP_TYPE = "GRATIS_GOLD_PLATINUM_ONLINE";
+const OFFER_FRESHNESS_MS = 24 * 60 * 60 * 1000;
 
 // An internal, dated merchant purchasing decision with source evidence.
 // A public Gratis Kart label or a numeric promotionPrice supplies no entitlement.
@@ -16,7 +17,9 @@ function verifiedMemberOffer(
   const raw = row.raw_data || {};
   const observed = Date.parse(row.observed_at);
   const from = Date.parse(terms?.validFrom);
-  const until = Date.parse(terms?.validUntil);
+  // The source may quote a live offer without publishing an end date.
+  // This is an observation freshness deadline, not a campaign end date.
+  const until = terms?.validUntil == null ? null : Date.parse(terms.validUntil);
   const purchaseObserved = Date.parse(terms?.observedAt);
   if (
     preference?.useEligiblePrices !== true ||
@@ -32,10 +35,11 @@ function verifiedMemberOffer(
     (raw.currency || "TRY") !== "TRY" ||
     row.availability !== "AVAILABLE" ||
     raw.historical_price_only ||
-    !(observed >= from && observed < until) ||
+    !(observed >= from) ||
+    (until !== null && !(observed < until)) ||
     !(
       purchaseObserved <= observed &&
-      observed - purchaseObserved < 24 * 60 * 60 * 1000
+      observed - purchaseObserved < OFFER_FRESHNESS_MS
     ) ||
     !(
       Number(raw.gratis_card_price) > 0 &&
@@ -58,7 +62,10 @@ function verifiedMemberOffer(
       terms.orderLimit,
       Number(raw.order_limit),
     ),
-    expiresAtMs: Math.min(until, purchaseObserved + 24 * 60 * 60 * 1000),
+    expiresAtMs: Math.min(
+      until ?? Infinity,
+      purchaseObserved + OFFER_FRESHNESS_MS,
+    ),
     accountTier: preference.tier,
     terms,
   };

@@ -23,6 +23,7 @@ teklif girdisidir. Her kayıt SKU, kampanya kaynak/revizyonu, kabul edilen
 üyelik seviyeleri, online kanal, tarih, fiyat, doğrulanmış satın alma miktarı
 ve sipariş limitini taşır. Hesap üyeliği SKU bazında tekrar sorulmaz. Public
 label kampanya kimliği değildir. Yetkili yapılandırılmış teklif kaynağı
-bulunursa aynı sözleşmeye beslenebilir. Süresi veya adedi bilinmeyen üyelik
-fiyatı mevcut normal fiyatın yerine kullanılmaz. Ticari alım kısıtları da
+bulunursa aynı sözleşmeye beslenebilir. Kampanya bitiş tarihi yoksa doğrulanmış gözlemin tazelik sınırı kullanılır.
+Adedi, kanal kapsamı veya satın alınabilirliği bilinmeyen üyelik fiyatı
+mevcut normal fiyatın yerine kullanılmaz. Ticari alım kısıtları da
 kampanya bazında doğrulanır.

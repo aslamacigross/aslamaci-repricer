@@ -127,7 +127,6 @@ test(
         revision: "test-contract",
         observedAt: new Date(Date.now() - 1000).toISOString(),
         validFrom: new Date(Date.now() - 60000).toISOString(),
-        validUntil: new Date(Date.now() + 60000).toISOString(),
       };
       await importRow(source);
       let pricing = (
@@ -150,6 +149,19 @@ test(
         Number((await products.get("G")).calculated_product_cost),
         960,
       );
+      assert.equal(
+        pricing.supplier_price_tier.expiresAtMs,
+        Date.parse(terms.observedAt) + 24 * 60 * 60 * 1000,
+      );
+      await importRow({
+        ...source,
+        prices: { ...source.prices, promotionPrice: 60000 },
+      });
+      assert.equal(
+        Number((await products.get("G")).calculated_product_cost),
+        2400,
+      );
+      await importRow(source);
       await db.query(
         "UPDATE products SET data_complete=TRUE WHERE barcode='G'",
       );
