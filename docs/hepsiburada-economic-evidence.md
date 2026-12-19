@@ -136,3 +136,13 @@ CASH legacy fiyatlandırmasının çalışma durumu ayrı izlenir.
 
 [HB tarife ve satıcı bilgileri](https://www.hepsiburada.com/nasil-online-satis-yapilir)
 [HB sipariş ve kesinti alanları](https://developers.hepsiburada.com/tr/companies/hepsiburada?category=baslangic&guide=siparis-entegrasyonu-onemli-bilgiler&product=siparis-olusturma-entegrasyonu&version=v1.0&view=guide)
+
+
+## Tedarikçi fiyatı ve alım riski
+
+R3B ekonomik profili, taze ve doğrulanmış exact reçete fiyatını kullanır.
+Bölgesel teslimat, stok ve satın alınabilir adet bilgisi risk olarak kaydedilir.
+Eksikliği veya düşük adet gözlemi ekonomik hesabı engellemez. Fiyat
+uyuşmazlığı, eski fiyat, belirsiz reçete, komisyon/KDV, matrah ve gider
+kapıları korunur. Profil salt okunur fiyat yetkisi üretmez. Floor Recovery
+ve pazaryeri stok/gönderim korumaları kendi mevcut kurallarını uygular.

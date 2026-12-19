@@ -215,6 +215,36 @@ test(
 );
 
 test(
+  "supplier availability remains advisory for read-only economics",
+  pg,
+  async () => {
+    delete cfg.hepsiburadaCashContract.supplierAvailabilityEvidence;
+    const e = service();
+    const preview = (await e.collect([scope]))[0];
+    assert.equal(preview.state, "VERIFIED");
+    assert.equal(preview.coverage.suppliers[0].availability, "UNKNOWN");
+    assert.equal(preview.coverage.suppliers[0].quantityProof, null);
+    assert.equal(preview.comparison.contribution, 18.68);
+    assert.equal(preview.pricingAuthorized, false);
+    await db.query(
+      "UPDATE file_market_items SET availability='UNAVAILABLE', raw_data=raw_data || '{\"max_amount\":1}'",
+    );
+    const flagged = (await service().collect([scope]))[0];
+    assert.equal(flagged.coverage.suppliers[0].availability, "CONFLICT");
+    assert.equal(flagged.state, "VERIFIED");
+    assert.equal(flagged.comparison.contribution, 18.68);
+    await db.query("UPDATE file_market_items SET current_price=224");
+    const changed = (await service().collect([scope]))[0];
+    assert.equal(changed.comparison, null);
+    assert.ok(
+      changed.blockers.some(
+        (blocker) => blocker.code === "HB_FLOOR_SOURCE_PRICE_MISMATCH",
+      ),
+    );
+  },
+);
+
+test(
   "seller and co-funded campaigns record lower contribution and leave the future price floor unknown",
   pg,
   async () => {
@@ -239,15 +269,20 @@ test(
 );
 
 test(
-  "partial sourcing, wrong identity, conflicting VAT and altered campaign remain fail-closed",
+  "historical supplier prices, wrong identity, conflicting VAT and altered campaigns fail closed",
   pg,
   async () => {
-    cfg.hepsiburadaCashContract.supplierAvailabilityEvidence = [];
-    const [partial] = await service().collect([scope]);
-    assert.equal(partial.coverage.suppliers[0].purchaseCap, 3);
-    assert.equal(partial.coverage.suppliers[0].availableQuantity, null);
-    assert.equal(partial.state, "UNKNOWN");
-    assert.equal(partial.comparison, null);
+    await db.query(
+      "UPDATE file_market_items SET raw_data=raw_data || '{\"historical_price_only\":true}'",
+    );
+    const [historical] = await service().collect([scope]);
+    assert.equal(historical.comparison, null);
+    assert.ok(
+      historical.blockers.some((b) => b.code === "HB_FLOOR_SOURCE_UNVERIFIED"),
+    );
+    await db.query(
+      "UPDATE file_market_items SET raw_data=raw_data - 'historical_price_only'",
+    );
     listing.merchantId = "wrong-merchant";
     const [wrong] = await service().collect([scope]);
     assert.equal(wrong.state, "CONFLICT");

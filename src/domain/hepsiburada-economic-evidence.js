@@ -354,20 +354,13 @@ function economicProfile({
     scope,
     now,
   );
-  if (!suppliers.length || suppliers.some((e) => e.availability !== "VERIFIED"))
-    block(
-      "purchaseQuantity",
-      suppliers.some((e) => e.availability === "CONFLICT")
-        ? "CONFLICT"
-        : "UNKNOWN",
-      "HB_R3A_SUPPLIER_QUANTITY_UNVERIFIED",
-    );
   if (suppliers.some((source) => !source.offerExpiresAt))
     block("supplierPrice", "STALE", "HB_R3A_SUPPLIER_PRICE_STALE");
   let cost;
   try {
     cost = floor.verifyCost(product, { ...batch, open: [] }, null, {
       verifyCommission: () => null,
+      requireSupplierAvailability: false,
     });
   } catch (error) {
     if (!error.code) throw error;
@@ -510,12 +503,7 @@ function economicProfile({
             Date.parse(coverage.campaign.expiresAt),
             Date.parse(coverage.expense.expiresAt),
             Date.parse(contract.validUntil),
-            ...suppliers.map((supplier) =>
-              Math.min(
-                Date.parse(supplier.offerExpiresAt),
-                Date.parse(supplier.quantityProof.expiresAt),
-              ),
-            ),
+            ...suppliers.map((supplier) => Date.parse(supplier.offerExpiresAt)),
           ),
         )
       : iso(now);

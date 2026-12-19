@@ -203,7 +203,10 @@ class HepsiburadaFloorRecoveryService {
     product,
     batch,
     commissionEvidence,
-    { verifyCommission = verifyCommissionEvidence } = {},
+    {
+      verifyCommission = verifyCommissionEvidence,
+      requireSupplierAvailability = true,
+    } = {},
   ) {
     const rows = batch.mappings.filter((r) => r.barcode === product.barcode);
     requireFloor(
@@ -236,8 +239,10 @@ class HepsiburadaFloorRecoveryService {
         (offer.offer_type || "LIVE") === "LIVE" &&
           offer.supplier_code !== "OTHER" &&
           row.price_source === offer.supplier_code &&
-          offer.availability === "AVAILABLE" &&
-          Number(offer.current_price) > 0,
+          (!requireSupplierAvailability ||
+            offer.availability === "AVAILABLE") &&
+          Number(offer.current_price) > 0 &&
+          !offer.raw_data?.historical_price_only,
         "HB_FLOOR_SOURCE_UNVERIFIED",
       );
       const raw = offer.raw_data || {};
