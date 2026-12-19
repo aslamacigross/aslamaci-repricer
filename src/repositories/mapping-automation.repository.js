@@ -249,7 +249,8 @@ class MappingAutomationRepository {
               price_observed_at:
                 previous?.raw_data?.price_observed_at ||
                 previous?.raw_data?.last_price_observed_at ||
-                previous?.last_seen_at || null,
+                previous?.last_seen_at ||
+                null,
               historical_price_only: true,
             },
           };
@@ -404,8 +405,7 @@ class MappingAutomationRepository {
           const baseUnitCost = Number(item.current_price);
           if (
             supplierCode === "GRATIS" &&
-            (row.availability !== "AVAILABLE" ||
-              row.raw_data?.historical_price_only)
+            row.raw_data?.historical_price_only
           ) {
             if (
               availabilityChanged ||
@@ -518,14 +518,45 @@ class MappingAutomationRepository {
       let unavailable = 0;
       if (replaceAvailability && rows.length) {
         const sourceKeys = rows.map((row) => row.source_key);
-        const result = await client.query(
-          `UPDATE file_market_items
-           SET availability='UNAVAILABLE',updated_at=NOW()
-           WHERE supplier_code=$1 AND availability='AVAILABLE'
-             AND NOT(source_key=ANY($2::text[]))`,
-          [supplierCode, sourceKeys],
-        );
-        unavailable = result.rowCount;
+        if (supplierCode === "GRATIS") {
+          // An omitted identity has no current quote. An observed out-of-stock
+          // item can still supply a valid price, so availability alone is insufficient.
+          const { rows: omitted } = await client.query(
+            `WITH changed AS (
+               UPDATE file_market_items
+               SET availability='UNAVAILABLE',
+                   raw_data=(raw_data - 'verified_gold_platinum')
+                     || '{"historical_price_only":true}'::jsonb,
+                   updated_at=NOW()
+               WHERE supplier_code=$1 AND NOT(source_key=ANY($2::text[]))
+                 AND (availability <> 'UNAVAILABLE' OR NOT
+                   (raw_data @> '{"historical_price_only":true}'::jsonb))
+               RETURNING id
+             )
+             SELECT c.id,m.barcode,m.marketplace FROM changed c
+             LEFT JOIN cost_item_file_links l
+               ON l.file_market_item_id=c.id AND l.status='APPROVED'
+             LEFT JOIN product_cost_mappings m ON m.cost_item_code=l.cost_item_code`,
+            [supplierCode, sourceKeys],
+          );
+          unavailable = new Set(omitted.map((row) => row.id)).size;
+          for (const row of omitted) {
+            if (!row.barcode) continue;
+            affectedProducts.set(productPairKey(row.marketplace, row.barcode), {
+              marketplace: normalizeMarketplace(row.marketplace),
+              barcode: row.barcode,
+            });
+          }
+        } else {
+          const result = await client.query(
+            `UPDATE file_market_items
+             SET availability='UNAVAILABLE',updated_at=NOW()
+             WHERE supplier_code=$1 AND availability='AVAILABLE'
+               AND NOT(source_key=ANY($2::text[]))`,
+            [supplierCode, sourceKeys],
+          );
+          unavailable = result.rowCount;
+        }
       }
       return {
         processed: rows.length,
@@ -763,13 +794,13 @@ class MappingAutomationRepository {
         else if (
           selector &&
           item.supplier_code === "GRATIS" &&
-          (item.availability === "UNAVAILABLE" ||
-            (item.availability === "AVAILABLE" &&
-              (item.current_price == null ||
-                item.raw_data?.historical_price_only)))
+          (item.current_price == null || item.raw_data?.historical_price_only)
         )
           selectionState = "IDENTITY_ONLY";
-        else if (item.availability !== "AVAILABLE")
+        else if (
+          item.supplier_code !== "GRATIS" &&
+          item.availability !== "AVAILABLE"
+        )
           selectionBlockReason = "Bu supplier ürünü şu anda kullanılamıyor.";
         else if (!(Number(item.current_price) > 0))
           selectionBlockReason = "Bu supplier ürününün geçerli fiyatı yok.";

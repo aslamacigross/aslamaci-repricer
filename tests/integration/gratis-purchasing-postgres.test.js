@@ -66,7 +66,8 @@ test(
         view: "selector",
       });
       assert.equal(firstPage.total, 1);
-      assert.equal(firstPage.items[0].selection_state, "IDENTITY_ONLY");
+      assert.equal(firstPage.items[0].selection_state, "UNLINKED_ELIGIBLE");
+      assert.equal(firstPage.items[0].availability, "UNAVAILABLE");
       const offerId = firstPage.items[0].id;
       await db.query(
         "INSERT INTO products(marketplace,barcode,my_price,commission_rate,data_complete) VALUES('TRENDYOL','G',3500,17,TRUE)",
@@ -85,8 +86,7 @@ test(
       };
       const operationType = "CREATE_COST_ITEM_FROM_OFFER_AND_ASSIGN";
       const preview = await operations.preview(operationType, payload);
-      assert.equal(preview.impact.supplierCostStatus, "UNKNOWN");
-      assert.equal(preview.impact.targetUnitCost, null);
+      assert.equal(preview.impact.targetUnitCost, 1200);
       await operations.apply({
         operationType,
         payload,
@@ -96,8 +96,10 @@ test(
         previewFingerprint: preview.previewFingerprint,
       });
       await engine.recalculate("G", undefined, "TRENDYOL");
-      assert.equal((await products.get("G")).calculated_product_cost, null);
-      assert.equal((await products.get("G")).data_complete, false);
+      assert.equal(
+        Number((await products.get("G")).calculated_product_cost),
+        2400,
+      );
       await importRow({ ...source, prices: {} });
       const retained = (
         await repository.listSupplierItems({
@@ -121,8 +123,6 @@ test(
         program: "GOLD_PLATINUM",
         channel: "ONLINE",
         unitPrice: 480,
-        availableQuantity: 2,
-        orderLimit: 4,
         source: "disposable test terms",
         revision: "test-contract",
         observedAt: new Date(Date.now() - 1000).toISOString(),
@@ -137,14 +137,13 @@ test(
         "INSERT INTO system_settings(key,value) VALUES('gratis_gold_platinum_terms',$1::jsonb)",
         [JSON.stringify({ 10216718: terms })],
       );
-      await importRow(source);
+      await importRow({ ...source, stockStatus: undefined, attributes: {} });
       pricing = (
         await db.query(
           "SELECT effective_unit_cost,supplier_price_tier FROM product_cost_mappings",
         )
       ).rows[0];
       assert.equal(Number(pricing.effective_unit_cost), 480);
-      assert.equal(pricing.supplier_price_tier.maxQuantity, 2);
       assert.equal(
         Number((await products.get("G")).calculated_product_cost),
         960,
@@ -192,7 +191,7 @@ test(
         Number((await products.get("G")).calculated_product_cost),
         2400,
       );
-      await db.query("UPDATE product_cost_mappings SET quantity=3");
+      await db.query("UPDATE product_cost_mappings SET quantity=5");
       await db.query(
         "INSERT INTO system_settings(key,value) VALUES('gratis_gold_platinum_terms',$1::jsonb)",
         [JSON.stringify({ 10216718: terms })],
@@ -204,7 +203,32 @@ test(
             "SELECT effective_unit_cost FROM product_cost_mappings",
           )
         ).rows[0].effective_unit_cost,
-        null,
+        "480.0000",
+      );
+      assert.equal(
+        Number((await products.get("G")).calculated_product_cost),
+        2400,
+      );
+      const missingFromSnapshot = await mapping.importSupplierItems(
+        "GRATIS",
+        [
+          productRow(
+            { ...source, id: "10216720" },
+            { observedAt: new Date().toISOString() },
+          ),
+        ],
+        { replaceAvailability: true },
+      );
+      assert.ok(
+        missingFromSnapshot.recalculated_products.some(
+          (row) => row.barcode === "G",
+        ),
+      );
+      assert.equal((await products.get("G")).calculated_product_cost, null);
+      await importRow({ ...source, stockStatus: "OUT_OF_STOCK" });
+      assert.equal(
+        Number((await products.get("G")).calculated_product_cost),
+        2400,
       );
       await db.query(
         "INSERT INTO system_settings(key,value) VALUES('gratis_catalog_identity_writes','true')",

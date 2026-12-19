@@ -33,7 +33,6 @@ function verifiedMemberOffer(
     typeof terms?.revision !== "string" ||
     !terms.revision.trim() ||
     (raw.currency || "TRY") !== "TRY" ||
-    row.availability !== "AVAILABLE" ||
     raw.historical_price_only ||
     !(observed >= from) ||
     (until !== null && !(observed < until)) ||
@@ -45,23 +44,12 @@ function verifiedMemberOffer(
       Number(raw.gratis_card_price) > 0 &&
       Number(raw.gratis_card_price) === terms.unitPrice &&
       terms.unitPrice < Number(row.current_price)
-    ) ||
-    !Number.isSafeInteger(terms.availableQuantity) ||
-    terms.availableQuantity < 1 ||
-    !Number.isSafeInteger(Number(raw.order_limit)) ||
-    Number(raw.order_limit) < 1 ||
-    !Number.isSafeInteger(terms.orderLimit) ||
-    terms.orderLimit < 1
+    )
   )
     return null;
   return {
     type: MEMBERSHIP_TYPE,
     unitPrice: terms.unitPrice,
-    maxQuantity: Math.min(
-      terms.availableQuantity,
-      terms.orderLimit,
-      Number(raw.order_limit),
-    ),
     expiresAtMs: Math.min(
       until ?? Infinity,
       purchaseObserved + OFFER_FRESHNESS_MS,
@@ -75,8 +63,7 @@ function gratisPriceForQuantity(offer, quantity) {
   const tier = offer.raw_data?.verified_gold_platinum;
   return tier?.type === MEMBERSHIP_TYPE &&
     tier.expiresAtMs > Date.now() &&
-    Number(quantity) > 0 &&
-    Number(quantity) <= tier.maxQuantity
+    Number(quantity) > 0
     ? { unitPrice: tier.unitPrice, tier }
     : {
         unitPrice:
@@ -87,7 +74,7 @@ function gratisPriceForQuantity(offer, quantity) {
 
 const gratisOfferUsableSql = (o) =>
   o +
-  ".availability='AVAILABLE' AND " +
+  ".current_price>0 AND " +
   o +
   ".last_seen_at>=NOW()-INTERVAL '30 days' AND NOT COALESCE(" +
   o +
@@ -112,7 +99,6 @@ function blockedGratisCostSql(p) {
     "go.raw_data->'verified_gold_platinum'=gm.supplier_price_tier AND " +
     "CASE WHEN jsonb_typeof(gm.supplier_price_tier->'expiresAtMs')='number' THEN " +
     "(gm.supplier_price_tier->>'expiresAtMs')::numeric>EXTRACT(EPOCH FROM NOW())*1000 ELSE FALSE END AND " +
-    "CASE WHEN jsonb_typeof(gm.supplier_price_tier->'maxQuantity')='number' THEN gm.quantity<=(gm.supplier_price_tier->>'maxQuantity')::numeric ELSE FALSE END AND " +
     "COALESCE((SELECT p.value->>'tier' FROM system_settings p WHERE p.key='" +
     GRATIS_PREFERENCE_KEY +
     "'),'PLATINUM_PLUS')=gm.supplier_price_tier->>'accountTier' AND " +

@@ -20,15 +20,12 @@ test("Gratis membership requires fresh exact purchase evidence even with no publ
     eligibleTiers: ["PLATINUM_PLUS"],
     channel: "ONLINE",
     unitPrice: 600,
-    availableQuantity: 2,
-    orderLimit: 3,
     source: "authorized quote fixture",
     revision: "1",
     observedAt: observed,
     validFrom: observed,
   };
   const offer = verifiedMemberOffer(row, terms);
-  assert.equal(offer.maxQuantity, 2);
   assert.equal(offer.expiresAtMs, Date.parse("2026-12-20T00:00:00Z"));
   assert.equal(
     verifiedMemberOffer(row, { ...terms, validUntil: "2026-12-19T02:00:00Z" })
@@ -39,14 +36,14 @@ test("Gratis membership requires fresh exact purchase evidence even with no publ
     { validUntil: "invalid" },
     { validUntil: observed },
     { observedAt: "2026-12-18T00:00:00Z" },
-    { availableQuantity: undefined },
     { productId: "wrong" },
     { channel: "IN_STORE" },
   ])
     assert.equal(verifiedMemberOffer(row, { ...terms, ...invalid }), null);
   assert.equal(
-    verifiedMemberOffer({ ...row, availability: "OUT_OF_STOCK" }, terms),
-    null,
+    verifiedMemberOffer({ ...row, availability: "OUT_OF_STOCK" }, terms)
+      .unitPrice,
+    600,
   );
   assert.equal(
     verifiedMemberOffer(

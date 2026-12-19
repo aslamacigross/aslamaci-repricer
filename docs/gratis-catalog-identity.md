@@ -20,10 +20,11 @@ useEligiblePrices olarak saklanır. Başlangıç tercihi kullanıcı beyanına g
 PLATINUM_PLUS ve uygun fiyatları kullan. Üyelik seviyesi, sağlayıcının teklif
 kapsamının kanıtı sayılmaz. `gratis_gold_platinum_terms` doğrulanmış toplu
 teklif girdisidir. Her kayıt SKU, kampanya kaynak/revizyonu, kabul edilen
-üyelik seviyeleri, online kanal, tarih, fiyat, doğrulanmış satın alma miktarı
-ve sipariş limitini taşır. Hesap üyeliği SKU bazında tekrar sorulmaz. Public
-label kampanya kimliği değildir. Yetkili yapılandırılmış teklif kaynağı
-bulunursa aynı sözleşmeye beslenebilir. Kampanya bitiş tarihi yoksa doğrulanmış gözlemin tazelik sınırı kullanılır.
-Adedi, kanal kapsamı veya satın alınabilirliği bilinmeyen üyelik fiyatı
-mevcut normal fiyatın yerine kullanılmaz. Ticari alım kısıtları da
-kampanya bazında doğrulanır.
+üyelik seviyeleri, online kanal, fiyat ve gözlem zamanını taşır. Hesap
+üyeliği SKU bazında tekrar sorulmaz. Public label kampanya kimliği değildir.
+Yetkili yapılandırılmış teklif kaynağı aynı sözleşmeye beslenebilir.
+Kesin bitiş tarihi sunulmazsa mevcut gözlem tazeliği uygulanır.
+Bölgesel teslimat, stok, satın alınabilir adet ve sipariş limiti bilgileri
+ticari risk olarak saklanabilir. Bunlar doğrulanmış güncel fiyatın maliyete
+aktarılmasını engellemez. Fiyatı hiç gözlenmemiş kimlikler UNKNOWN kalır.
+Merkezi tedarikçi kuralı (`docs/MASTER_RULES.md`) geçerlidir.

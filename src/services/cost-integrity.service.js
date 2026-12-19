@@ -1380,11 +1380,11 @@ class CostIntegrityService {
         );
       const identityOnly =
         offer.supplier_code === "GRATIS" &&
-        (offer.availability === "UNAVAILABLE" ||
-          (offer.availability === "AVAILABLE" &&
-            (offer.current_price == null ||
-              offer.raw_data?.historical_price_only)));
-      if (offer.availability !== "AVAILABLE" && !identityOnly)
+        (offer.current_price == null || offer.raw_data?.historical_price_only);
+      if (
+        offer.supplier_code !== "GRATIS" &&
+        offer.availability !== "AVAILABLE"
+      )
         throw new AppError(
           "Supplier offer kullanılabilir değil",
           409,
@@ -3127,11 +3127,12 @@ class CostIntegrityService {
       item.price_source === "GRATIS" &&
       (!selectedOffer ||
         selectedOffer.supplier_code !== "GRATIS" ||
-        selectedOffer.availability !== "AVAILABLE" ||
         selectedOffer.raw_data?.historical_price_only ||
         !(Number(selectedOffer.current_price) > 0) ||
-        Date.parse(selectedOffer.last_seen_at) <
-          Date.now() - 30 * 24 * 60 * 60 * 1000)
+        !(
+          Date.parse(selectedOffer.last_seen_at) >=
+          Date.now() - 30 * 24 * 60 * 60 * 1000
+        ))
     )
       return {
         unitCost: null,

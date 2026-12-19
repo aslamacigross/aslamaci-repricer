@@ -1698,8 +1698,7 @@ export function CostAssignmentEditor({
                 </span>
                 {!costUnknown && memberPrice && (
                   <small>
-                    Gratis Gold &amp; Platinum · online · en çok{" "}
-                    {row.supplier_price_tier.maxQuantity} adet
+                    Gratis Gold &amp; Platinum · online üyelik fiyatı
                   </small>
                 )}
                 {costUnknown ? (
