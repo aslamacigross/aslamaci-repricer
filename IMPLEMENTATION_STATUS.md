@@ -57,6 +57,22 @@ zorunlu değildir. R3B için komisyon/KDV, matrah ve kampanya finansmanı
 kanıtı korunur. HepsiJET muafiyeti ERP fiyatına ve kuponuna yansıtılmaz.
 Tedarikçi politikası ve günlük limit yayını ayrı yetki kapsamlarındadır.
 
+Kalıcı karar commit'i `d40250a3c3473a7283969fd3d08369a2de883f71`.
+Gratis kaynak fiyatı düzeltmesi `75e7afffa7e3eca78f9cdef6ea579a0d2a04fe55`,
+HB salt okunur ekonomik profil düzeltmesi `8a7fc70314958e7272d4fda61d7756077cab447e`.
+Her ikisi bağımsız lokal commit'tir. Gratis gerçek PG ve hedefli test 28/28,
+UI 101/101. HB gerçek PG/profil ve Floor Recovery regresyonu 59/59.
+
+Şemasız exact `d333b08` yalnız 24 saatlik R3A/R4D kabulü başarılı olursa
+preview-v2 için onaylıdır. 19 Aralık 03:41 TSİ kontrolü, nihai kabulün en
+erken 14:16:27 TSİ yapılabileceğini doğrular. Gate açık, sıfır ticket,
+ledger 044/45 ve sıfır pending. Günlük değer %100, tek işlem değeri %0.
+Bu kontrol sırasında yayın veya ayar değişikliği yapılmadı.
+
+045 ve forward recovery'nin yeni canonical ile birleşik testleri, şemasız
+yayının ilk canlı kabulünün ardından yürütülür. Önceki 045 commit'leri ve
+ileri toparlanma kanıtı korunuyor.
+
 ### Sonraki yayın hazırlığı — 19 Aralık
 
 - Şemasız aday `d333b087e4e518ff3a9228d0af0ab0f4d3541176`, R4B,
