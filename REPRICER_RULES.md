@@ -30,30 +30,13 @@ Aksiyon etiketi matematiksel yönle merkezi domain fonksiyonunda üretilir.
 
 Kargo tarifesi ve baremi panel/veritabanında KDV hariç tutulur; yüzde 20 eklenmiş tutar hesapta kullanılır. Diğer alış ve satış fiyatları KDV dahildir.
 
-## Master Rule — Tedarikçi maliyeti ve kampanyalar
+## Tedarikçi maliyeti ve kampanyalar
 
-ERP 3.0 ve sonraki ERP 3.1, 3.5 ve 4.0 için CostEngine, kullanıcının
-gerçekten yararlanabildiği, doğrulanmış güncel satın alma fiyatını kullanır.
-Normal, kampanyalı, üyelik, kullanıcıya özel ve çoklu alım teklifleri
-kimlik, kanal, üyelik kapsamı, stok ve gerekli adet uygunluğuyla değerlendirilir.
-Normal fiyat ile koşullu teklif ayrı saklanır. Gratis hesabının doğrulanmış
-Platinum+ tercihi hesap düzeyindedir.
-
-Kesin kampanya bitiş tarihi bilinmiyorsa taze ve doğrulanmış teklif
-kullanılabilir. Kaynağın verdiği bitiş tarihi varsa geçerlilikte uygulanır.
-Kullanıcı fiyat değişikliği ile sonraki başarılı senkronizasyon arasındaki
-ticari riski kabul eder. Veri erişim hatası, geçersiz veya eskimiş fiyat ve
-doğrulanamayan kimlik mevcut veri güvenliği kurallarına tabidir. UNKNOWN
-maliyet sıfıra dönüşmez. Katalog veya sepete ekleme göstergesi tek başına
-gereken teslim edilebilir adedi kanıtlamaz.
-
-Normal tedarikçi senkronizasyonu fiyat değişimini veya kampanya sonunu
-algıladığında etkilenen reçete maliyeti ve minimum fiyatı yeniden hesaplanır.
-AUTO ürünler mevcut gönderim ve ekonomi güvenliğiyle değerlendirilir.
-MANUAL politikaları korunur. Yenileme için mevcut yetkili kaynaklar ve
-değişiklik kapsamındaki tekrar hesaplama kullanılır. SKU başına manuel
-teyit, ek sürekli polling ve toplu maliyet yeniden hesaplaması gerektiren
-tasarımlardan kaçınılır.
+Güncel ticari karar için [Kalıcı Proje Kuralları](docs/MASTER_RULES.md)
+belgesini uygula. Kaynakta görülen bölgesel teslimat, stok, satın alınabilir
+adet veya kampanya bitişi bilgisi maliyet kanıtı için ek zorunluluk oluşturmaz.
+Ürün kimliği, geçerli fiyat, teklif uygunluğu ve mevcut gönderim güvenliği
+korunur.
 
 ## Otomatik Aksiyon Safety Gate
 
