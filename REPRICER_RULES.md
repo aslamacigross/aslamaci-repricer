@@ -17,7 +17,7 @@ Aksiyon etiketi matematiksel yönle merkezi domain fonksiyonunda üretilir.
 - `Kâr Koru` stratejisi mevcut sıradan yukarı çıkmayı denemez.
 - `global_unlimited_increase=true` iken artışta sabit/yüzdesel tavan uygulanmaz; hedef bilinen bir sonraki sıra fiyatının kırma tutarı kadar altıdır. Düşüş tek işlem ve günlük yüzde sınırıyla kademelenir.
 - Tek aksiyon değişim limiti `max_single_change_pct`, gün başına göre toplam limit `max_daily_change_pct` alanıdır.
-- Global aşağı yönlü günlük tavan yüzde 5'tir; ürün ayarı daha düşükse daha sıkı olan değer kullanılır.
+- Günlük otomatik düşüş için ayrı alan `global_max_daily_decrease_pct` kullanılır. %0 günlük yüzdesel sınırı kapatır. Pozitif değer kullanıcının sınırıdır. Tek işlem sınırı ve minimum fiyat/kâr korumaları ayrı uygulanır. Bu davranışın canlı geçişi ayrı onay gerektirir.
 - Karar, hedef sıra ve sınırı uygulayan kural aksiyon kaydına yazılır.
 
 ## Minimum Fiyat
@@ -29,6 +29,31 @@ Aksiyon etiketi matematiksel yönle merkezi domain fonksiyonunda üretilir.
 ```
 
 Kargo tarifesi ve baremi panel/veritabanında KDV hariç tutulur; yüzde 20 eklenmiş tutar hesapta kullanılır. Diğer alış ve satış fiyatları KDV dahildir.
+
+## Master Rule — Tedarikçi maliyeti ve kampanyalar
+
+ERP 3.0 ve sonraki ERP 3.1, 3.5 ve 4.0 için CostEngine, kullanıcının
+gerçekten yararlanabildiği, doğrulanmış güncel satın alma fiyatını kullanır.
+Normal, kampanyalı, üyelik, kullanıcıya özel ve çoklu alım teklifleri
+kimlik, kanal, üyelik kapsamı, stok ve gerekli adet uygunluğuyla değerlendirilir.
+Normal fiyat ile koşullu teklif ayrı saklanır. Gratis hesabının doğrulanmış
+Platinum+ tercihi hesap düzeyindedir.
+
+Kesin kampanya bitiş tarihi bilinmiyorsa taze ve doğrulanmış teklif
+kullanılabilir. Kaynağın verdiği bitiş tarihi varsa geçerlilikte uygulanır.
+Kullanıcı fiyat değişikliği ile sonraki başarılı senkronizasyon arasındaki
+ticari riski kabul eder. Veri erişim hatası, geçersiz veya eskimiş fiyat ve
+doğrulanamayan kimlik mevcut veri güvenliği kurallarına tabidir. UNKNOWN
+maliyet sıfıra dönüşmez. Katalog veya sepete ekleme göstergesi tek başına
+gereken teslim edilebilir adedi kanıtlamaz.
+
+Normal tedarikçi senkronizasyonu fiyat değişimini veya kampanya sonunu
+algıladığında etkilenen reçete maliyeti ve minimum fiyatı yeniden hesaplanır.
+AUTO ürünler mevcut gönderim ve ekonomi güvenliğiyle değerlendirilir.
+MANUAL politikaları korunur. Yenileme için mevcut yetkili kaynaklar ve
+değişiklik kapsamındaki tekrar hesaplama kullanılır. SKU başına manuel
+teyit, ek sürekli polling ve toplu maliyet yeniden hesaplaması gerektiren
+tasarımlardan kaçınılır.
 
 ## Otomatik Aksiyon Safety Gate
 

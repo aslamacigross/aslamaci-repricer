@@ -20,11 +20,11 @@ Lokal hazırlık bağımsız yürüyebilir.
 | R3A HB ekonomik kanıt | Exact SKU kanıtı, süreli profil, güvenli cache ve nakit katkı karşılaştırması | R3A `0e486dc` birleşik adayın ancestry’sinde | Gerçek PG, odaklı backend ve OFF regresyonları geçti | **CANLI**, CASH OFF | Altı SKU için mevcut fiyat komisyonu doğrulandı. Pilot için komisyon KDV/avantaj koşulları, kampanya/matrah, gider ve alınabilir miktar kanıtı açık | [Kanıtı tamamla ve ayrı R3B SHADOW onayı al](docs/hepsiburada-economic-evidence.md) |
 | R3B SHADOW / R3C ENFORCE | Doğrulanmış pilot kanıtı ve ayrı aktivasyon kabulü | Açık | Daycare mevcut fiyat 668,99 TL, authenticated komisyon %17 | Kapalı | Merchant KDV/matrah ve finansman kapsamı, bölgesel iki adet açık. Hedef oranı R3C için ayrı | Normal kargo tarifesi. Geçici HepsiJET muafiyeti fiyat kuralına veya pilot kapısına girmez |
 | R4D Scheduler Idempotency Fix | Tamamlanmış karar tekrar apply listesine girmez. Yeni karar, açık aksiyon ve executor güvenliği korunur | Lokal `3690708`, R3A ile birleşik aday | Gerçek PG 251, backend 115, lint ve build geçti | **CANLI**, ilk doğal örnek temiz | 24 saat doğal nihai kabul | [Kabul planı](docs/r4d-scheduler-idempotency.md) |
-| R4B fiyat uyumu | Dış fiyat değişikliğinden sonra yalnız etkilenen AUTO SKU değerlendirilir | Lokal bba75ae | Yeniden inceleme ve gerçek PG lifecycle 88/88 | Bekliyor | Güncel Buybox doğal akışla yenilenir | Şemasız paket için yayın incelemesi |
+| R4B fiyat uyumu | Dış fiyat değişikliğinden sonra yalnız etkilenen AUTO SKU değerlendirilir | Lokal bba75ae | Yeniden inceleme ve gerçek PG lifecycle 88/88 | Bekliyor | Güncel Buybox doğal akışla yenilenir | Şemasız exact adayda, ayrı yayın onayı bekliyor |
 | Günlük düşüş | %0 kapalı, pozitif değer otomatik günlük alt fiyat sınırı | Lokal f29dbc3 | Odaklı backend 104/104 | Canlı ayar korunuyor | Global tek işlem %0 ve ayrı günlük %100 aynı kayıt işleminden geliyor | Açık kullanıcı tercihi %0. Canlı ayar değişikliği ayrı onay |
-| R4C tarihsel recovery | Exact ticket ve makbuz kanıtı, SKU izolasyonu | Lokal 915dd88, terminal mutasyon kapalı | Recovery ve lifecycle 121/121 | Bekliyor | 75 UNKNOWN korunuyor. Sağlayıcı tarafında eski POST sonucu kanıtlanmadan kapanış uygulanamaz | Şemasız salt okunur tanı adayını incele |
-| R5A Gratis | Nullable kimlik ve kanıtlı üyelik maliyeti | Lokal bdd6203, 045 adayı | 044→045 PG, lock/rollback ve NULL mapping geçti | Bekliyor | Eski verifier 045 defterine dönemez. Platinum+ doğrulandı, satın alma kanıtı kısmi | 045 uyumlu ileri toparlanma ve eski worker drain hazırla |
-| R5B Finance | Sipariş bazında aynı kapsam ve gerçekleşmiş/tahmini ayrımı | Lokal fdd5263 | Odaklı backend 20/20, gerçek PG çoklu satır/iade/fatura | Bekliyor | Nihai sipariş gider, mahsup, ambalaj ve iade dağıtımı kanıtı açık | Şemasız raporlama adayını incele |
+| R4C tarihsel recovery | Exact ticket ve makbuz kanıtı, SKU izolasyonu | Lokal 915dd88, terminal mutasyon kapalı | Recovery ve lifecycle 121/121 | Bekliyor | 75 UNKNOWN korunuyor. Sağlayıcı tarafında eski POST sonucu kanıtlanmadan kapanış uygulanamaz | Salt okunur tanı exact şemasız adayda, gerçek recovery ayrı açık |
+| R5A Gratis | Nullable kimlik ve kanıtlı üyelik maliyeti | Lokal bdd6203, 045 adayı | 044→045 PG, lock/rollback ve NULL mapping geçti | Bekliyor | Eski verifier 045 defterine dönemez. Platinum+ doğrulandı, satın alma kanıtı kısmi | 045 uyumlu bridge 3fc6dd2 ve taze üyelik kanıtı d26e2e5 lokal. Son canonical ile birleşik kabul ve ayrı migration onayı gerekli |
+| R5B Finance | Sipariş bazında aynı kapsam ve gerçekleşmiş/tahmini ayrımı | Lokal fdd5263 | Odaklı backend 20/20, gerçek PG çoklu satır/iade/fatura | Bekliyor | Nihai sipariş gider, mahsup, ambalaj ve iade dağıtımı kanıtı açık | Şemasız exact adaya dahil. Gerçekleşmiş katkı tam gider kanıtı yokken PARTIAL/UNKNOWN |
 | R5 Rossmann / Repricer V3 | İzinli Rossmann erişimi ve V3 kabulü | Bağımsız kapanış işleri açık | Birleşik kabul açık | Bekliyor | İzin ve güvenlik kanıtı | Her paketi ayrı doğrula |
 | R6 ERP 3.0 kabulü | Birleşik sistem kabulü, Railway maliyeti, performans, storage, günlük şifreli yedek ve geri dönüş kanıtı, sürüm yayını | Kapanış adayı bekliyor | Uçtan uca kabul açık | Bekliyor | R1–R5 ve kalıcı günlük yedek otomasyonu | Birleşik sürüm adayını doğrula, onayla ve yayınla |
 
@@ -46,6 +46,25 @@ uyguluyor. %0 sınırı kapatır ve ekonomik tabanlar sürer.
 Trendyol Harras 8695632365478 salt okunur takipte 1.071,53 TL, ERP
 tabanı 1.231,43 TL ve model katkısı −84,11 TL. #54910 makbuzsuz
 SENDING olarak korunuyor. Ayrı ticari koruma kararı açık.
+
+### Sonraki yayın hazırlığı — 19 Aralık
+
+- Şemasız aday `d333b087e4e518ff3a9228d0af0ab0f4d3541176`, R4B,
+  ayrı günlük sınır, R4C salt okunur tanı ve R5B Finance'i içerir.
+  Migration ağacı ve Railway config canlı canonical ile aynıdır.
+  Önceki `b524905` Finance'siz fallback olarak korunuyor.
+- Günlük sınır için ayrı canlı onaydan sonra yalnız
+  `global_max_daily_decrease_pct` anahtarı sayısal 0 yapılacak.
+  Genel tek işlem ayarı değişmeyecek. Canlıda şu an genel %0 ve günlük %100.
+- 045 ileri toparlanma ayrı binary. Üyelik politikasında son tarih
+  bilinmeden doğrulanmış güncel fiyat değerlendirilebilir. Taze yetkili
+  toplu teklif/kapsam verisi ve teslim edilebilir adet gereksinimi açık.
+  [Tedarikçi maliyet kuralı](REPRICER_RULES.md#master-rule--tedarikçi-maliyeti-ve-kampanyalar)
+- Harras için 1.231,45 TL yalnız güncel dört adet tedarik 225 TL/birim ve
+  mevcut giderler doğrulanırsa geçerli. Bağlı File kaydı eski, üst limit üç.
+  #54910 hâlâ UNKNOWN. Ticari müdahale bekliyor.
+- R6 için mevcut telemetride iş süresi ve loglar aynı trafik saatlerinde
+  karşılaştırılacak. Ölçülmemiş Railway tasarrufu plan hesabına yazılmayacak.
 
 R2B 044 pre-deploy sırasında tek kez uygulandı. R4A pre-deploy 044/45 ledger’ı
 ve mevcut şemayı değişiklik olmadan doğruladı. ERP başlangıcı ledger
