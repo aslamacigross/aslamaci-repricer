@@ -130,6 +130,9 @@ export default function Finance({ notify, marketplace = "TRENDYOL" }) {
               Banknote,
               "success",
               report.contribution?.realized?.contribution != null,
+              report.contribution?.realized?.status === "PARTIAL"
+                ? "Kısmi mutabakat"
+                : "Bilinmiyor",
             ],
           ]
         : [],
@@ -364,15 +367,21 @@ export default function Finance({ notify, marketplace = "TRENDYOL" }) {
         </div>
       )}
       <section className="kpi-grid finance-kpis">
-        {cards.map(([label, value, Icon, tone, available]) => (
-          <div className={`kpi kpi-${tone}`} key={label}>
-            <div>
-              <span>{label}</span>
-              <strong>{available ? money(value) : "Detay bekliyor"}</strong>
+        {cards.map(
+          ([label, value, Icon, tone, available, unavailableLabel]) => (
+            <div className={`kpi kpi-${tone}`} key={label}>
+              <div>
+                <span>{label}</span>
+                <strong>
+                  {available
+                    ? money(value)
+                    : unavailableLabel || "Detay bekliyor"}
+                </strong>
+              </div>
+              <Icon />
             </div>
-            <Icon />
-          </div>
-        ))}
+          ),
+        )}
       </section>
       {diagnostics && (
         <section className="panel table-panel finance-diagnostics">
@@ -487,7 +496,7 @@ export default function Finance({ notify, marketplace = "TRENDYOL" }) {
       <section className="dashboard-grid finance-breakdown">
         <div className="panel chart-panel">
           <header>
-            <h2>Gider kırılımı</h2>
+            <h2>Kayıtlı ve tahmini giderler</h2>
             <span>Operasyonel nakit görünümü</span>
           </header>
           {expenseBreakdown.length ? (
