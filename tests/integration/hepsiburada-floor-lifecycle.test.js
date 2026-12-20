@@ -621,9 +621,14 @@ test("default off returns original BUYBOX_MISSING with no evidence reads", async
   assert.deepEqual(r.blockedReasons, ["BUYBOX_MISSING"]);
   assert.equal(r.safetyChecks.hbFloorRecovery, undefined);
   assert.equal(
-    queries.some((q) => q.includes("FROM product_cost_mappings")),
+    queries.some(
+      (q) =>
+        q.includes("AS canonical_unit_cost") && q.includes("selected_offers"),
+    ),
     false,
   );
+  assert.equal(marketReads, 0);
+  assert.equal(commissionReads, 0);
   assert.equal(posted, 0);
 });
 test("post-preparation source change stops final preflight without a POST", async () => {

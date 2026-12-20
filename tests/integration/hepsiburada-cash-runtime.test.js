@@ -337,7 +337,7 @@ test("OFF runtime remains compatible without cash column after schema registrati
     const versions = (
       await raw.query("SELECT version FROM schema_migrations ORDER BY version")
     ).rows;
-    assert.equal(versions.at(-1).version, "044_hb_cash_economy");
+    assert.equal(versions.at(-1).version, "045_gratis_catalog_identity");
     assert.equal(
       versions.some((r) => r.version.startsWith("044")),
       true,
