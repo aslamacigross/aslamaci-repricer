@@ -1,5 +1,6 @@
 const crypto = require("node:crypto");
 const { AppError } = require("../utils/errors");
+const { PRICE_DISPATCH_GATE_KEY } = require("./price-dispatch-gate.service");
 
 // Diagnostic threshold, NOT a lease, permission to close, or proof of non-delivery.
 const CANDIDATE_AGE_MS = 60 * 60 * 1000;
@@ -55,9 +56,17 @@ function fingerprint(value) {
 }
 
 class SendingRecoveryService {
-  constructor({ db, readMarketPrice, now = () => Date.now() }) {
+  constructor({
+    db,
+    readMarketPrice,
+    withTransaction,
+    audit,
+    now = () => Date.now(),
+  }) {
     this.db = db;
     this.readMarketPrice = readMarketPrice;
+    this.withTransaction = withTransaction;
+    this.audit = audit;
     this.now = now;
   }
 
@@ -117,6 +126,100 @@ class SendingRecoveryService {
       mutationEnabled: false,
       canReconcile: false,
     };
+  }
+
+  async recoverReceiptAudit({
+    actionId,
+    marketplace: market,
+    batchId,
+    operator,
+  }) {
+    const id = integer(actionId, "actionId");
+    if (
+      !["TRENDYOL", "HEPSIBURADA"].includes(market) ||
+      typeof batchId !== "string" ||
+      !batchId.trim() ||
+      typeof operator !== "string" ||
+      !operator.trim()
+    )
+      throw new AppError(
+        "Aksiyon, pazaryeri, makbuz ve operatör gerekli",
+        400,
+        "VALIDATION_ERROR",
+      );
+
+    return this.withTransaction(async (client) => {
+      const gate = (
+        await client.query(
+          "SELECT value FROM system_settings WHERE key=$1 FOR UPDATE",
+          [PRICE_DISPATCH_GATE_KEY],
+        )
+      ).rows[0]?.value;
+      if (
+        gate?.closed !== true ||
+        !Array.isArray(gate.tickets) ||
+        gate.tickets.length
+      )
+        throw new AppError(
+          "Kapalı ve boş gönderim kapısı gerekli",
+          409,
+          "RECOVERY_NOT_QUIESCENT",
+        );
+
+      const action = (
+        await client.query(
+          "SELECT * FROM repricer_actions WHERE id=$1 AND marketplace=$2 FOR UPDATE",
+          [id, market],
+        )
+      ).rows[0];
+      const receipt = action?.api_response?.dispatchReceipt;
+      const storedBatch =
+        market === "TRENDYOL" ? receipt?.batchId : receipt?.uploadId;
+      if (
+        !["AWAITING_RESULT", "SUCCESS", "FAILED"].includes(action?.status) ||
+        !action.sent_at ||
+        String(action.batch_id ?? "") !== batchId ||
+        String(storedBatch ?? "") !== batchId ||
+        String(receipt?.actionId ?? "") !== String(id) ||
+        receipt?.outcome !== "ACCEPTED" ||
+        receipt.before !== "SENDING" ||
+        receipt.after !== "AWAITING_RESULT" ||
+        typeof receipt.actor !== "string" ||
+        !receipt.actor.trim() ||
+        !Number.isFinite(Date.parse(receipt.recordedAt))
+      )
+        throw new AppError(
+          "Aksiyona ait kabul makbuzu doğrulanamadı",
+          409,
+          "RECOVERY_RECEIPT_UNVERIFIED",
+        );
+      if (action.api_response.auditPending !== true)
+        return { actionId: String(id), marketplace: market, repaired: false };
+
+      await this.audit.record(
+        {
+          actor: operator,
+          action: "PRICE_DISPATCH_AUDIT_RECOVERED",
+          entityType: "repricer_action",
+          entityId: String(id),
+          before: { marketplace: market, auditPending: true },
+          after: {
+            marketplace: market,
+            auditPending: false,
+            batchId,
+            status: action.status,
+            originalActor: receipt.actor,
+            receiptRecordedAt: receipt.recordedAt,
+          },
+        },
+        client,
+      );
+      await client.query(
+        "UPDATE repricer_actions SET api_response=api_response-'auditPending' WHERE id=$1",
+        [id],
+      );
+      return { actionId: String(id), marketplace: market, repaired: true };
+    });
   }
 
   async list(input = {}) {

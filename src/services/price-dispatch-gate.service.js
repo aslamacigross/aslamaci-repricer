@@ -219,4 +219,9 @@ class PriceDispatchGate {
   }
 }
 
-module.exports = { PriceDispatchGate, PRICE_JOBS, dispatchPaused };
+module.exports = {
+  PriceDispatchGate,
+  PRICE_JOBS,
+  dispatchPaused,
+  PRICE_DISPATCH_GATE_KEY: KEY,
+};

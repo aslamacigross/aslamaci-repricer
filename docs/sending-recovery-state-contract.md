@@ -124,3 +124,23 @@ The full repair feature is not merge-ready and no live repair can proceed from
 this commit. Separate schema/design approval and implementation/testing of the
 shared protocol are required; then migration, rollout and each live repair/price
 operation require their own explicit authorizations.
+
+## Post-045 candidate: recover an existing dispatch audit receipt
+
+A separate operator CLI can repair the audit debt for one already persisted,
+accepted receipt. It requires the exact marketplace, action ID and batch ID, an
+operator identity, and an explicitly confirmed execution. It serializes with
+the dispatch gate, requires closed/quiescent state, locks the action and writes
+one audit event with the debt clear in the same transaction. Repeating the same
+operation does not add another audit entry. This CLI is not called from any
+worker, timer or route.
+
+The command has no provider client. It preserves the persisted receipt, SKU
+barrier, action status, prices, ownership and normal batch verification.
+Missing/inconsistent receipts and SENDING/UNKNOWN remain in the existing
+reconciliation path. Audit recovery does not retire an owner or establish the
+outcome of a historical POST. Any live use needs separate authorization.
+
+```sh
+node scripts/recover-price-dispatch-audit.js MARKETPLACE ACTION_ID BATCH_ID OPERATOR --confirm-exact-receipt-audit-only
+```
