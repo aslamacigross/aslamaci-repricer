@@ -49,6 +49,15 @@ gerektiğinde fark kullanıcıya açıklanır.
   indirimi veya kupon üretme. Kullanıcı avantajı pazaryerinde yönetir.
   R3B modeli normal kargo tarifesini kullanır.
 
+## Hepsiburada dış yüklemeleri
+
+Kullanıcı aksini bildirmedikçe ERP dışındaki Hepsiburada fiyat, stok ve
+envanter yüklemelerinde bekleyen veya devam eden işlem olmadığı kabul
+edilir. Bu teyit her yayın veya bakım öncesinde tekrar istenmez. Durum
+değişirse kullanıcı bildirir. Otomatik kapasite, makbuz, kuyruk ve aktif
+işlem kontrolleri sürer. Yalnızca bu varsayımla çelişen somut bulgu
+kullanıcıya iletilir.
+
 ## Sürüm ve kayıt
 
 - Onaylı exact SHA ve canlı yetki sınırını koru. Yeni düzeltmeleri ayrı
