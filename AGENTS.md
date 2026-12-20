@@ -1,0 +1,11 @@
+# Aşlamacı ERP çalışma talimatları
+
+Her görevde, düzenleme ve testten önce zorunlu olarak
+[Kalıcı Proje Kuralları](docs/MASTER_RULES.md) belgesini oku ve uygula.
+Görev için ilgili teknik belgeleri ve en son checkpoint'i de oku.
+
+Yeni branch ve worktree'de bu belgeyi ve merkezi kuralları koru. Eski bir
+base bu dosyaları içermiyorsa onları içeren güncel dokümantasyon branch'ini
+oku. Onaylı exact yayın SHA'sını koru. Dokümantasyon commit'ini bir sonraki
+yetkili canonical entegrasyonda taşı. Alt dizin talimatları merkezi kapsam,
+ticari politika ve canlı yetki sınırlarıyla uyumlu olmalı.

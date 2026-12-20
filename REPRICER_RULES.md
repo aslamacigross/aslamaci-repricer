@@ -17,7 +17,7 @@ Aksiyon etiketi matematiksel yönle merkezi domain fonksiyonunda üretilir.
 - `Kâr Koru` stratejisi mevcut sıradan yukarı çıkmayı denemez.
 - `global_unlimited_increase=true` iken artışta sabit/yüzdesel tavan uygulanmaz; hedef bilinen bir sonraki sıra fiyatının kırma tutarı kadar altıdır. Düşüş tek işlem ve günlük yüzde sınırıyla kademelenir.
 - Tek aksiyon değişim limiti `max_single_change_pct`, gün başına göre toplam limit `max_daily_change_pct` alanıdır.
-- Global aşağı yönlü günlük tavan yüzde 5'tir; ürün ayarı daha düşükse daha sıkı olan değer kullanılır.
+- Günlük otomatik düşüş için ayrı alan `global_max_daily_decrease_pct` kullanılır. %0 günlük yüzdesel sınırı kapatır. Pozitif değer kullanıcının sınırıdır. Tek işlem sınırı ve minimum fiyat/kâr korumaları ayrı uygulanır. Bu davranışın canlı geçişi ayrı onay gerektirir.
 - Karar, hedef sıra ve sınırı uygulayan kural aksiyon kaydına yazılır.
 
 ## Minimum Fiyat
@@ -29,6 +29,14 @@ Aksiyon etiketi matematiksel yönle merkezi domain fonksiyonunda üretilir.
 ```
 
 Kargo tarifesi ve baremi panel/veritabanında KDV hariç tutulur; yüzde 20 eklenmiş tutar hesapta kullanılır. Diğer alış ve satış fiyatları KDV dahildir.
+
+## Tedarikçi maliyeti ve kampanyalar
+
+Güncel ticari karar için [Kalıcı Proje Kuralları](docs/MASTER_RULES.md)
+belgesini uygula. Kaynakta görülen bölgesel teslimat, stok, satın alınabilir
+adet veya kampanya bitişi bilgisi maliyet kanıtı için ek zorunluluk oluşturmaz.
+Ürün kimliği, geçerli fiyat, teklif uygunluğu ve mevcut gönderim güvenliği
+korunur.
 
 ## Otomatik Aksiyon Safety Gate
 
