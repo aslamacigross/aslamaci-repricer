@@ -19,7 +19,7 @@ Lokal hazırlık bağımsız yürüyebilir.
 | R4A HB 429 backpressure | Merchant kapasitesi, güvenli bekleme ve yeniden doğrulama | Exact `03bda1e` | Gerçek PG 225, odaklı backend 52, frontend 57 ve lint/build geçti | **LIVE ACCEPTED** | 044/45, sıfır pending, gate açık, beş doğal HB upload ve listing doğrulandı, yeni UNKNOWN/audit debt yok | R3A Economic Evidence Engine ve yedek maliyeti değerlendirmesi |
 | R3A HB ekonomik kanıt | Exact SKU kanıtı, süreli profil, güvenli cache ve nakit katkı karşılaştırması | R3A `0e486dc` birleşik adayın ancestry’sinde | Gerçek PG, odaklı backend ve OFF regresyonları geçti | **CANLI**, CASH OFF | Altı SKU için mevcut fiyat komisyonu doğrulandı. Pilot için komisyon KDV/avantaj koşulları, kampanya/matrah, gider ve alınabilir miktar kanıtı açık | [Kanıtı tamamla ve ayrı R3B SHADOW onayı al](docs/hepsiburada-economic-evidence.md) |
 | R3B SHADOW / R3C ENFORCE | Doğrulanmış pilot kanıtı ve ayrı aktivasyon kabulü | Açık | Daycare mevcut fiyat 668,99 TL, authenticated komisyon %17 | Kapalı | Merchant KDV, matrah ve finansman kapsamı açık. Hedef oranı R3C için ayrı | Normal kargo tarifesi. Geçici HepsiJET muafiyeti fiyat kuralına veya pilot kapısına girmez |
-| R4D Scheduler Idempotency Fix | Tamamlanmış karar tekrar apply listesine girmez. Yeni karar, açık aksiyon ve executor güvenliği korunur | Lokal `3690708`, R3A ile birleşik aday | Gerçek PG 251, backend 115, lint ve build geçti | **CANLI**, ilk doğal örnek temiz | 24 saat doğal nihai kabul | [Kabul planı](docs/r4d-scheduler-idempotency.md) |
+| R4D Scheduler Idempotency Fix | Tamamlanmış karar tekrar apply listesine girmez. Yeni karar, açık aksiyon ve executor güvenliği korunur | Lokal `3690708`, R3A ile birleşik aday | Gerçek PG 251, backend 115, lint ve build geçti | **CANLI**, 24 saat doğal kabul PASS | İlk 24 saat 592/592 TY ve 126/126 HB, DUPLICATE_APPLY sıfır | [Kabul planı](docs/r4d-scheduler-idempotency.md) |
 | R4B fiyat uyumu | Dış fiyat değişikliğinden sonra yalnız etkilenen AUTO SKU değerlendirilir | Lokal bba75ae | Yeniden inceleme ve gerçek PG lifecycle 88/88 | Bekliyor | Güncel Buybox doğal akışla yenilenir | Şemasız exact adayda, ayrı yayın onayı bekliyor |
 | Günlük düşüş | %0 kapalı, pozitif değer otomatik günlük alt fiyat sınırı | Lokal f29dbc3 | Odaklı backend 104/104 | Canlı ayar korunuyor | Global tek işlem %0 ve ayrı günlük %100 aynı kayıt işleminden geliyor | Açık kullanıcı tercihi %0. Canlı ayar değişikliği ayrı onay |
 | R4C tarihsel recovery | Exact ticket ve makbuz kanıtı, SKU izolasyonu | Lokal 915dd88, terminal mutasyon kapalı | Recovery ve lifecycle 121/121 | Bekliyor | 75 UNKNOWN korunuyor. Sağlayıcı tarafında eski POST sonucu kanıtlanmadan kapanış uygulanamaz | Salt okunur tanı exact şemasız adayda, gerçek recovery ayrı açık |
@@ -46,6 +46,15 @@ uyguluyor. %0 sınırı kapatır ve ekonomik tabanlar sürer.
 Trendyol Harras 8695632365478 salt okunur takipte 1.071,53 TL, ERP
 tabanı 1.231,43 TL ve model katkısı −84,11 TL. #54910 makbuzsuz
 SENDING olarak korunuyor. Ayrı ticari koruma kararı açık.
+
+### 20 Aralık — R3A/R4D 24 saat doğal kabul
+
+18 Aralık 14:16:27–19 Aralık 14:16:27 TSİ exact kesiti geçti. 592 TY
+ve 126 HB işi başarılı, DUPLICATE_APPLY sıfır. Canlı takipte yeni UNKNOWN,
+makbuz açığı ve audit borcu yok. Gate açık. 75 tarihsel UNKNOWN korunuyor.
+Exact şemasız `d333b087e4e518ff3a9228d0af0ab0f4d3541176` preflight'ında
+kaynak ve ortam izolasyonu doğrulandı. Yayın bu kontrol sırasında yapılmadı.
+Güncel HB dış upload teyidi ve tek şifreli yedek kaldı.
 
 ### Kalıcı kapsam ve tedarikçi fiyatı kararı — 19 Aralık
 
