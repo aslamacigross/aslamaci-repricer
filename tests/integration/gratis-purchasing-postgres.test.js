@@ -191,6 +191,75 @@ test(
         Number((await products.get("G")).calculated_product_cost),
         2400,
       );
+      const catalogOffer = {
+        ...source,
+        prices: {
+          normalPrice: 120000,
+          promotionPrice: 60000,
+          promotionLabel: "Gold&Platinum Özel Fiyat",
+          discountedText: "Gratis Kart ile",
+        },
+        stockStatus: "OUT_OF_STOCK",
+      };
+      await importRow(catalogOffer);
+      await db.query(
+        "UPDATE products SET data_complete=TRUE WHERE barcode='G'",
+      );
+      assert.equal((await products.get("G")).data_complete, true);
+      assert.equal(
+        Number((await products.get("G")).calculated_product_cost),
+        1200,
+      );
+      const offer = (
+        await db.query(
+          "SELECT current_price,raw_data FROM file_market_items WHERE id=$1",
+          [offerId],
+        )
+      ).rows[0];
+      assert.equal(Number(offer.current_price), 1200);
+      assert.equal(offer.raw_data.gratis_card_price, 600);
+      assert.equal(
+        offer.raw_data.verified_gold_platinum.source,
+        "GRATIS_ONLINE_CATALOG",
+      );
+
+      await importRow({
+        ...catalogOffer,
+        prices: { ...catalogOffer.prices, promotionPrice: 57500 },
+      });
+      assert.equal(
+        Number((await products.get("G")).calculated_product_cost),
+        1150,
+      );
+      await importRow({
+        ...catalogOffer,
+        prices: {
+          ...catalogOffer.prices,
+          promotionLabel: "Gratis Kart Fiyatı",
+        },
+      });
+      assert.equal(
+        Number((await products.get("G")).calculated_product_cost),
+        1200,
+      );
+      assert.equal(
+        (
+          await db.query(
+            "SELECT supplier_price_tier FROM product_cost_mappings",
+          )
+        ).rows[0].supplier_price_tier.type,
+        "GRATIS_CARD_ONLINE",
+      );
+
+      await importRow({
+        ...catalogOffer,
+        prices: { ...catalogOffer.prices, discountedText: "2 Al 1 Öde" },
+      });
+      assert.equal(
+        Number((await products.get("G")).calculated_product_cost),
+        2400,
+      );
+
       await db.query("UPDATE product_cost_mappings SET quantity=5");
       await db.query(
         "INSERT INTO system_settings(key,value) VALUES('gratis_gold_platinum_terms',$1::jsonb)",

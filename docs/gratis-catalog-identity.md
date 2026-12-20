@@ -28,3 +28,19 @@ Bölgesel teslimat, stok, satın alınabilir adet ve sipariş limiti bilgileri
 ticari risk olarak saklanabilir. Bunlar doğrulanmış güncel fiyatın maliyete
 aktarılmasını engellemez. Fiyatı hiç gözlenmemiş kimlikler UNKNOWN kalır.
 Merkezi tedarikçi kuralı (`docs/MASTER_RULES.md`) geçerlidir.
+
+## Automatic online membership observations
+
+The normal catalog sync evaluates each exact Gratis catalog identity using the
+account membership preference. An explicit online Gold & Platinum or Gratis
+Kart price with the corresponding Gratis Kart condition can supply the member
+price without a per-SKU entry. The online/regular amount is kept separately.
+A generic campaign label does not establish a membership price. A different
+purchase condition requires offer evidence that describes that condition.
+Existing reviewed terms still support individually verified offers.
+
+Catalog eligibility is recomputed from the same price observation. An expired
+observation, disabled account price preference or changed price invalidates the
+cached member amount. The observation freshness window is independent of the
+campaign end date. A membership label does not override source identity, price
+validity or the nullable catalog cost checks.

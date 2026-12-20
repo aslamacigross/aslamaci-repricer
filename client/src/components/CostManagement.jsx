@@ -1683,8 +1683,10 @@ export function CostAssignmentEditor({
           const draftError = quantityError(draft);
           const unchanged = Number(draft) === Number(row.quantity);
           const costUnknown = row.supplier_cost_status === "UNKNOWN";
-          const memberPrice =
-            row.supplier_price_tier?.type === "GRATIS_GOLD_PLATINUM_ONLINE";
+          const memberPrice = {
+            GRATIS_GOLD_PLATINUM_ONLINE: "Gratis Gold & Platinum",
+            GRATIS_CARD_ONLINE: "Gratis Kart",
+          }[row.supplier_price_tier?.type];
           return (
             <article className="cost-component-card" key={row.id}>
               <div className="cost-component-main">
@@ -1697,9 +1699,7 @@ export function CostAssignmentEditor({
                     : money(row.effective_unit_cost ?? row.unit_cost)}
                 </span>
                 {!costUnknown && memberPrice && (
-                  <small>
-                    Gratis Gold &amp; Platinum · online üyelik fiyatı
-                  </small>
+                  <small>{memberPrice} · online üyelik fiyatı</small>
                 )}
                 {costUnknown ? (
                   <span>Güncel satın alma teklifi doğrulanmadı.</span>

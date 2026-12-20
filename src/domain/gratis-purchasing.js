@@ -5,15 +5,62 @@ const DEFAULT_GRATIS_PREFERENCE = Object.freeze({
   useEligiblePrices: true,
 });
 const MEMBERSHIP_TYPE = "GRATIS_GOLD_PLATINUM_ONLINE";
+const CARD_TYPE = "GRATIS_CARD_ONLINE";
+const CATALOG_SOURCE = "GRATIS_ONLINE_CATALOG";
+const GOLD_PLATINUM_LABELS = [
+  "Gold&Platinum Özel Fiyat",
+  "Gold&Platinum Fiyati",
+  "Gold&Platinum Fiyatı",
+];
+const CARD_LABELS = ["Gratis Kart Fiyatı", "Gratis Kart Fiyati"];
+const CATALOG_CONDITION = "Gratis Kart ile";
 const OFFER_FRESHNESS_MS = 24 * 60 * 60 * 1000;
 
-// An internal, dated merchant purchasing decision with source evidence.
-// A public Gratis Kart label or a numeric promotionPrice supplies no entitlement.
+// The provider's explicit online Gold & Platinum offer and the account's
+// confirmed tier establish eligibility for the observed catalog price.
+function catalogMemberOffer(row, preference) {
+  const raw = row.raw_data || {};
+  const observed = Date.parse(row.observed_at);
+  const amount = raw.gratis_card_price;
+  const type = GOLD_PLATINUM_LABELS.includes(raw.promotion_label)
+    ? MEMBERSHIP_TYPE
+    : CARD_LABELS.includes(raw.promotion_label)
+      ? CARD_TYPE
+      : null;
+  if (
+    preference?.useEligiblePrices !== true ||
+    !["GOLD", "PLATINUM", "PLATINUM_PLUS"].includes(preference.tier) ||
+    raw.provider !== "gratis-retter-search" ||
+    typeof raw.product_id !== "string" ||
+    !raw.product_id ||
+    row.source_key !== `gratis-api:${raw.product_id}` ||
+    !type ||
+    raw.promotion_condition !== CATALOG_CONDITION ||
+    raw.currency !== "TRY" ||
+    raw.historical_price_only ||
+    !Number.isFinite(observed) ||
+    Number.isNaN(Date.parse(raw.price_observed_at)) ||
+    Date.parse(raw.price_observed_at) !== observed ||
+    !Number.isFinite(amount) ||
+    !(amount > 0 && amount < Number(row.current_price))
+  )
+    return null;
+
+  return {
+    type,
+    source: CATALOG_SOURCE,
+    unitPrice: amount,
+    expiresAtMs: observed + OFFER_FRESHNESS_MS,
+    accountTier: preference.tier,
+  };
+}
 function verifiedMemberOffer(
   row,
   terms,
   preference = DEFAULT_GRATIS_PREFERENCE,
 ) {
+  const catalogOffer = catalogMemberOffer(row, preference);
+  if (catalogOffer || terms == null) return catalogOffer;
   const raw = row.raw_data || {};
   const observed = Date.parse(row.observed_at);
   const from = Date.parse(terms?.validFrom);
@@ -61,7 +108,7 @@ function verifiedMemberOffer(
 
 function gratisPriceForQuantity(offer, quantity) {
   const tier = offer.raw_data?.verified_gold_platinum;
-  return tier?.type === MEMBERSHIP_TYPE &&
+  return [MEMBERSHIP_TYPE, CARD_TYPE].includes(tier?.type) &&
     tier.expiresAtMs > Date.now() &&
     Number(quantity) > 0
     ? { unitPrice: tier.unitPrice, tier }
@@ -93,9 +140,11 @@ function blockedGratisCostSql(p) {
     "WHERE gl.cost_item_code=gc.item_code AND gl.status='APPROVED' AND go.supplier_code='GRATIS' AND (" +
     gratisOfferUsableSql("go") +
     ") AND go.current_price=gc.unit_cost AND (" +
-    "NOT COALESCE(gm.supplier_price_tier->>'type'='" +
+    "NOT COALESCE(gm.supplier_price_tier->>'type' IN ('" +
     MEMBERSHIP_TYPE +
-    "',FALSE) OR (" +
+    "','" +
+    CARD_TYPE +
+    "'),FALSE) OR (" +
     "go.raw_data->'verified_gold_platinum'=gm.supplier_price_tier AND " +
     "CASE WHEN jsonb_typeof(gm.supplier_price_tier->'expiresAtMs')='number' THEN " +
     "(gm.supplier_price_tier->>'expiresAtMs')::numeric>EXTRACT(EPOCH FROM NOW())*1000 ELSE FALSE END AND " +
@@ -105,10 +154,30 @@ function blockedGratisCostSql(p) {
     "COALESCE((SELECT p.value->'useEligiblePrices' FROM system_settings p WHERE p.key='" +
     GRATIS_PREFERENCE_KEY +
     "'),'true'::jsonb)='true'::jsonb AND " +
-    "EXISTS (SELECT 1 FROM system_settings gs WHERE gs.key='" +
+    "((gm.supplier_price_tier->>'source'='" +
+    CATALOG_SOURCE +
+    "' AND go.source_key='gratis-api:'||(go.raw_data->>'product_id') AND " +
+    "go.raw_data->>'provider'='gratis-retter-search' AND " +
+    "go.raw_data->>'currency'='TRY' AND " +
+    "go.raw_data->>'promotion_condition'='" +
+    CATALOG_CONDITION +
+    "' AND ((gm.supplier_price_tier->>'type'='" +
+    MEMBERSHIP_TYPE +
+    "' AND go.raw_data->>'promotion_label' IN (" +
+    GOLD_PLATINUM_LABELS.map((label) => "'" + label + "'").join(",") +
+    ")) OR (gm.supplier_price_tier->>'type'='" +
+    CARD_TYPE +
+    "' AND go.raw_data->>'promotion_label' IN (" +
+    CARD_LABELS.map((label) => "'" + label + "'").join(",") +
+    "))) AND go.raw_data->'gratis_card_price'=gm.supplier_price_tier->'unitPrice' AND " +
+    "CASE WHEN jsonb_typeof(gm.supplier_price_tier->'unitPrice')='number' THEN " +
+    "gm.effective_unit_cost=(gm.supplier_price_tier->>'unitPrice')::numeric ELSE FALSE END) OR " +
+    "(gm.supplier_price_tier->>'type'='" +
+    MEMBERSHIP_TYPE +
+    "' AND EXISTS (SELECT 1 FROM system_settings gs WHERE gs.key='" +
     GRATIS_TERMS_KEY +
     "' AND " +
-    "gs.value->(go.raw_data->>'product_id')=gm.supplier_price_tier->'terms'))))))"
+    "gs.value->(go.raw_data->>'product_id')=gm.supplier_price_tier->'terms'))))))))"
   );
 }
 
