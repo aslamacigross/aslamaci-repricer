@@ -9,6 +9,7 @@ const directory = path.join(__dirname, "migrations");
 const MIGRATION_LOCK = "21031, 1";
 
 const HB_CASH_VERSION = "044_hb_cash_economy";
+const GRATIS_IDENTITY_VERSION = "045_gratis_catalog_identity";
 const R2B_LEDGER_EXTRAS = [
   "033_hepsiburada_listing_identifiers",
   "034_repricer_campaign_adjustments",
@@ -28,21 +29,30 @@ async function verifyR2bLedger(client, files, allowPending) {
     throw new Error("R2B migration source is missing HB 044");
 
   const {
-    rows: [{ versions, cash_column: column }],
+    rows: [{ versions, cash_column: column, gratis_nullable: gratisNullable }],
   } = await client.query(`
     SELECT ARRAY(SELECT version FROM public.schema_migrations) AS versions,
       (SELECT jsonb_build_object('type', data_type, 'nullable', is_nullable,
                                 'default', column_default)
        FROM information_schema.columns
        WHERE table_schema='public' AND table_name='products'
-         AND column_name='hb_cash_economics') AS cash_column
+         AND column_name='hb_cash_economics') AS cash_column,
+      (SELECT COUNT(*)::int FROM information_schema.columns
+       WHERE table_schema='public' AND is_nullable='YES' AND
+        ((table_name='file_market_items' AND column_name='current_price') OR
+         (table_name='cost_items' AND column_name='unit_cost'))) AS gratis_nullable
   `);
   const pending = active.filter((version) => !versions.includes(version));
   const extras = versions.filter((version) => !active.includes(version)).sort();
   const pending044 =
     allowPending && pending.length === 1 && pending[0] === HB_CASH_VERSION;
+  const pending045 =
+    allowPending &&
+    pending.length === 1 &&
+    pending[0] === GRATIS_IDENTITY_VERSION &&
+    versions.includes(HB_CASH_VERSION);
   if (
-    (pending.length && !pending044) ||
+    (pending.length && !pending044 && !pending045) ||
     extras.join(",") !== R2B_LEDGER_EXTRAS.join(",")
   )
     throw new Error(
@@ -57,6 +67,8 @@ async function verifyR2bLedger(client, files, allowPending) {
         column.default !== null
   )
     throw new Error("Unexpected R2B products.hb_cash_economics column");
+  if (gratisNullable !== (versions.includes(GRATIS_IDENTITY_VERSION) ? 2 : 0))
+    throw new Error("Unexpected Gratis catalog price nullability");
 }
 
 async function migrate(direction = "up", database = pool, options = {}) {
@@ -207,7 +219,9 @@ async function runCli(mode) {
   if (mode === "r2b-verify")
     return verifyR2bLedger(pool, migrationFiles("up"), false);
   await migrate("up", pool, { r2bPreDeploy: true });
-  console.log("R2B pre-deploy verified: 044/45, no pending migrations");
+  console.log(
+    "Preview pre-deploy verified migration ledger and schema, no pending migrations",
+  );
 }
 
 if (require.main === module) {

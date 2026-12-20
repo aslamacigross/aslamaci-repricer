@@ -80,7 +80,7 @@ const columns = [
   {
     key: "calculated_product_cost",
     label: "Ürün maliyeti",
-    render: (r) => money(r.calculated_product_cost),
+    render: (r) => r.calculated_product_cost == null ? "Bilinmiyor" : money(r.calculated_product_cost),
   },
   {
     key: "calculated_shipping_cost",
@@ -939,7 +939,9 @@ export function CostBreakdown({ data, marketplace, notify, onChanged }) {
     <div>
       <div className="formula">
         <strong>Minimum fiyat hesabı</strong>
-        {cashUnknown ? (
+        {p.data_status === "SUPPLIER_COST_UNKNOWN" ? (
+          <code>Güncel tedarik maliyeti bilinmiyor.</code>
+        ) : cashUnknown ? (
           <code>Nakit ekonomi UNKNOWN; güvenli fiyat doğrulanmadı.</code>
         ) : cashApplied ? (
           <code>
@@ -974,7 +976,7 @@ export function CostBreakdown({ data, marketplace, notify, onChanged }) {
       )}
       <div className="breakdown-list">
         {[
-          ["Ürün maliyeti", money(p.calculated_product_cost)],
+          ["Ürün maliyeti", p.calculated_product_cost == null ? "Bilinmiyor" : money(p.calculated_product_cost)],
           ["Kargo (KDV dahil)", money(p.calculated_shipping_cost)],
           [
             "Ambalaj",

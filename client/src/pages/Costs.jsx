@@ -1417,7 +1417,7 @@ function integrityDetailRows(item, category) {
     return [
       ["Supplier", supplierLabel(item.supplier_code)],
       ["Supplier ürün", item.supplier_product_name],
-      ["Canlı fiyat", money(item.current_price)],
+      ["Canlı fiyat", item.current_price == null ? "Bilinmiyor" : money(item.current_price)],
       ["Durum", item.availability],
       ["Son kontrol", date(item.checked_at || item.last_seen_at)],
       ["Neden paralel?", `${item.legacy_link_count} legacy link aynı supplier offer'a bağlı`],

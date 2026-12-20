@@ -543,7 +543,7 @@ class CostRepository {
               pcm.quantity*ci.unit_cost AS line_cost,
               (ci.id IS NULL) AS orphan,
               (ci.id IS NOT NULL AND (
-                ci.unit_cost<=0 OR COALESCE(ci.unit_desi,0)<=0
+                ci.unit_cost IS NULL OR ci.unit_cost<=0 OR COALESCE(ci.unit_desi,0)<=0
               )) AS incomplete
        FROM product_cost_mappings pcm
        LEFT JOIN products p ON p.marketplace=pcm.marketplace AND p.barcode=pcm.barcode

@@ -1,3 +1,4 @@
+const { blockedGratisCostSql } = require("../domain/gratis-purchasing");
 const SORT_COLUMNS = {
   name: "NULLIF(p.product_name,'')",
   price: "p.my_price",
@@ -102,7 +103,15 @@ class ProductRepository {
     );
     params.push(limit, offset);
     const data = await this.db.query(
-      `SELECT p.*, COALESCE(ps.strategy, 'Manuel') AS strategy, COALESCE(ps.mode, 'MANUAL') AS repricer_mode,
+      `SELECT p.*, (p.data_complete AND NOT gratis.unknown) AS data_complete,
+              CASE WHEN gratis.unknown THEN 'SUPPLIER_COST_UNKNOWN' ELSE p.data_status END AS data_status,
+              CASE WHEN NOT gratis.unknown THEN p.calculated_product_cost END AS calculated_product_cost,
+              CASE WHEN NOT gratis.unknown THEN p.calculated_total_cost END AS calculated_total_cost,
+              CASE WHEN NOT gratis.unknown THEN p.calculated_net_profit END AS calculated_net_profit,
+              CASE WHEN NOT gratis.unknown THEN p.calculated_net_margin END AS calculated_net_margin,
+              CASE WHEN NOT gratis.unknown THEN p.calculated_min_price END AS calculated_min_price,
+              CASE WHEN NOT gratis.unknown THEN p.min_price END AS min_price,
+              COALESCE(ps.strategy, 'Manuel') AS strategy, COALESCE(ps.mode, 'MANUAL') AS repricer_mode,
               COALESCE(ps.blacklisted, FALSE) AS blacklisted,
               COALESCE(rl.learned_price_cut_tl, 0) AS learned_price_cut_tl,
               la.action AS last_action,la.status AS last_action_status,
@@ -115,6 +124,7 @@ class ProductRepository {
          WHERE ra.marketplace=p.marketplace AND ra.barcode=p.barcode
          ORDER BY created_at DESC LIMIT 1
        ) la ON TRUE
+       CROSS JOIN LATERAL (SELECT ${blockedGratisCostSql("p")} AS unknown) gratis
        WHERE ${where.join(" AND ")} ORDER BY ${sort} ${direction} NULLS LAST
        LIMIT $${params.length - 1} OFFSET $${params.length}`,
       params,
@@ -188,10 +198,19 @@ class ProductRepository {
   async get(barcode, marketplace = "TRENDYOL", queryable = this.db) {
     return (
       await queryable.query(
-        `SELECT p.*, row_to_json(ps) AS settings, row_to_json(rl) AS learning
+        `SELECT p.*, (p.data_complete AND NOT gratis.unknown) AS data_complete,
+              CASE WHEN gratis.unknown THEN 'SUPPLIER_COST_UNKNOWN' ELSE p.data_status END AS data_status,
+              CASE WHEN NOT gratis.unknown THEN p.calculated_product_cost END AS calculated_product_cost,
+              CASE WHEN NOT gratis.unknown THEN p.calculated_total_cost END AS calculated_total_cost,
+              CASE WHEN NOT gratis.unknown THEN p.calculated_net_profit END AS calculated_net_profit,
+              CASE WHEN NOT gratis.unknown THEN p.calculated_net_margin END AS calculated_net_margin,
+              CASE WHEN NOT gratis.unknown THEN p.calculated_min_price END AS calculated_min_price,
+              CASE WHEN NOT gratis.unknown THEN p.min_price END AS min_price,
+              row_to_json(ps) AS settings, row_to_json(rl) AS learning
        FROM products p
        LEFT JOIN product_settings ps ON ps.marketplace=p.marketplace AND ps.barcode=p.barcode
        LEFT JOIN repricer_learning rl ON rl.marketplace=p.marketplace AND rl.barcode=p.barcode
+       CROSS JOIN LATERAL (SELECT ${blockedGratisCostSql("p")} AS unknown) gratis
        WHERE p.marketplace=$1 AND p.barcode=$2`,
         [marketplace, barcode],
       )
@@ -387,7 +406,7 @@ class ProductRepository {
       await this.db.query(
         `SELECT pcm.*, ci.id AS cost_item_id,ci.item_name,
               COALESCE(pcm.effective_unit_cost,ci.unit_cost) AS unit_cost,
-              ci.unit_cost AS canonical_unit_cost,ci.unit_desi,
+              ci.unit_cost AS canonical_unit_cost,ci.unit_desi,ci.price_source,
               selected.supplier_offer_id AS selected_supplier_offer_id,
               offer.product_name AS selected_supplier_product_name,
               offer.supplier_code AS selected_supplier_code,
@@ -406,7 +425,23 @@ class ProductRepository {
         [marketplace, barcode],
       )
     ).rows;
-    return { product, mappings };
+    return {
+      product,
+      mappings:
+        product.data_status === "SUPPLIER_COST_UNKNOWN"
+          ? mappings.map((row) =>
+              row.price_source === "GRATIS"
+                ? {
+                    ...row,
+                    supplier_cost_status: "UNKNOWN",
+                    unit_cost: null,
+                    effective_unit_cost: null,
+                    line_cost: null,
+                  }
+                : row,
+            )
+          : mappings,
+    };
   }
 
   async history(barcode, type, marketplace = "TRENDYOL") {

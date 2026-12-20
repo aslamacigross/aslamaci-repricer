@@ -1,3 +1,4 @@
+const { blockedGratisCostSql } = require("../domain/gratis-purchasing");
 const { HepsiburadaPilotPolicy } = require("../domain/hepsiburada-pilot");
 const crypto = require("crypto");
 const { proposePrice, safetyCheck } = require("../domain/repricer");
@@ -69,7 +70,7 @@ class RepricerService {
     }
     return (
       await queryable.query(
-        `SELECT p.*,row_to_json(ps) AS cash_settings,
+        `SELECT p.*, (p.data_complete AND NOT ${blockedGratisCostSql("p")}) AS data_complete,row_to_json(ps) AS cash_settings,
       COALESCE(ps.strategy,'Manuel') strategy,
       ps.price_cut_tl,ps.max_increase_tl,ps.max_single_change_pct,ps.max_daily_change_pct,
       ps.minimum_profit_tl,

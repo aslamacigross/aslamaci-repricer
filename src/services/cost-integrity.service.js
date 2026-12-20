@@ -1,3 +1,4 @@
+const { gratisPriceForQuantity } = require("../domain/gratis-purchasing");
 const crypto = require("node:crypto");
 const { AppError } = require("../utils/errors");
 const { priceTierForQuantity } = require("../domain/supplier-products");
@@ -1377,13 +1378,19 @@ class CostIntegrityService {
           409,
           "LIVE_SUPPLIER_OFFER_REQUIRED",
         );
-      if (offer.availability !== "AVAILABLE")
+      const identityOnly =
+        offer.supplier_code === "GRATIS" &&
+        (offer.current_price == null || offer.raw_data?.historical_price_only);
+      if (
+        offer.supplier_code !== "GRATIS" &&
+        offer.availability !== "AVAILABLE"
+      )
         throw new AppError(
           "Supplier offer kullanılabilir değil",
           409,
           "SUPPLIER_OFFER_NOT_AVAILABLE",
         );
-      if (!(Number(offer.current_price) > 0))
+      if (!identityOnly && !(Number(offer.current_price) > 0))
         throw new AppError(
           "Supplier offer fiyatı geçersizdir",
           409,
@@ -1391,7 +1398,10 @@ class CostIntegrityService {
         );
       const lastSeenAt = new Date(offer.last_seen_at || offer.checked_at || 0);
       const oldestCurrent = Date.now() - 30 * 24 * 60 * 60 * 1000;
-      if (!lastSeenAt.getTime() || lastSeenAt.getTime() < oldestCurrent)
+      if (
+        !identityOnly &&
+        (!lastSeenAt.getTime() || lastSeenAt.getTime() < oldestCurrent)
+      )
         throw new AppError(
           "Supplier offer güncel değildir",
           409,
@@ -1439,10 +1449,14 @@ class CostIntegrityService {
         supplierOfferId,
         itemCode,
         itemName,
-        unitCost: Number(offer.current_price),
+        unitCost:
+          offer.current_price == null ? null : Number(offer.current_price),
         unitDesi,
         quantity,
-        sourceCheckedAt: offer.checked_at || offer.last_seen_at || null,
+        sourceCheckedAt: identityOnly
+          ? null
+          : offer.checked_at || offer.last_seen_at || null,
+        identityOnly,
         addToRecipe: payload.addToRecipe === true,
         sourceCostItemId: source?.id || null,
       };
@@ -1453,7 +1467,9 @@ class CostIntegrityService {
               offer.price_tiers || [],
               quantity,
             )
-          : { tier: null, unitPrice: Number(offer.current_price) };
+          : offer.supplier_code === "GRATIS"
+            ? gratisPriceForQuantity(offer, quantity)
+            : { tier: null, unitPrice: Number(offer.current_price) };
       const previewMapping = {
         marketplace,
         barcode,
@@ -1474,7 +1490,7 @@ class CostIntegrityService {
           ...this._assignmentImpact(previewMapping, {
             currentUnitCost:
               sourceMapping?.effective_unit_cost ?? source?.unit_cost ?? null,
-            targetUnitCost: offerPricing.unitPrice,
+            targetUnitCost: identityOnly ? null : offerPricing.unitPrice,
             currentQuantity: sourceMapping?.quantity ?? null,
             targetQuantity: quantity,
             currentUnitDesi: source?.unit_desi ?? null,
@@ -1483,12 +1499,23 @@ class CostIntegrityService {
             recipe: existingMapping,
             sourceMapping,
           }),
+          ...(identityOnly
+            ? {
+                targetUnitCost: null,
+                targetLineCost: null,
+                recipeTargetCost: null,
+                supplierCostStatus: "UNKNOWN",
+              }
+            : {}),
           createsCanonicalCostItem: true,
           supplierCode: offer.supplier_code,
           supplierProductName: offer.product_name,
           canonicalItemName: itemName,
         },
-        warnings: unitDesi > 0 ? [] : ["TARGET_DESI_MISSING"],
+        warnings: [
+          ...(unitDesi > 0 ? [] : ["TARGET_DESI_MISSING"]),
+          ...(identityOnly ? ["SUPPLIER_COST_UNKNOWN"] : []),
+        ],
       };
     }
     if (["CHANGE_SELECTED_OFFER", "MANUAL_TO_LIVE"].includes(type)) {
@@ -3096,18 +3123,41 @@ class CostIntegrityService {
   }
 
   _resolvedMappingPricing(item, quantity, selectedOffer) {
-    if (!selectedOffer || selectedOffer.supplier_code !== "BIZIM_MARKET")
+    if (
+      item.price_source === "GRATIS" &&
+      (!selectedOffer ||
+        selectedOffer.supplier_code !== "GRATIS" ||
+        selectedOffer.raw_data?.historical_price_only ||
+        !(Number(selectedOffer.current_price) > 0) ||
+        !(
+          Date.parse(selectedOffer.last_seen_at) >=
+          Date.now() - 30 * 24 * 60 * 60 * 1000
+        ))
+    )
       return {
-        unitCost: Number(item.unit_cost),
+        unitCost: null,
         effectiveUnitCost: null,
         tier: null,
         offer: selectedOffer || null,
       };
-    const selected = priceTierForQuantity(
-      selectedOffer.current_price,
-      selectedOffer.price_tiers || [],
-      quantity,
-    );
+    if (
+      !selectedOffer ||
+      !["BIZIM_MARKET", "GRATIS"].includes(selectedOffer.supplier_code)
+    )
+      return {
+        unitCost: item.unit_cost == null ? null : Number(item.unit_cost),
+        effectiveUnitCost: null,
+        tier: null,
+        offer: selectedOffer || null,
+      };
+    const selected =
+      selectedOffer.supplier_code === "GRATIS"
+        ? gratisPriceForQuantity(selectedOffer, quantity)
+        : priceTierForQuantity(
+            selectedOffer.current_price,
+            selectedOffer.price_tiers || [],
+            quantity,
+          );
     return {
       unitCost: selected.tier
         ? Number(selected.unitPrice)
@@ -3147,7 +3197,9 @@ class CostIntegrityService {
               offer.price_tiers || [],
               mapping.quantity,
             )
-          : { tier: null, unitPrice: Number(offer.current_price) };
+          : offer.supplier_code === "GRATIS"
+            ? gratisPriceForQuantity(offer, mapping.quantity)
+            : { tier: null, unitPrice: Number(offer.current_price) };
       await client.query(
         `UPDATE product_cost_mappings
          SET effective_unit_cost=$2,supplier_price_tier=$3::jsonb,updated_at=NOW()
@@ -3400,23 +3452,27 @@ class CostIntegrityService {
       proposed.push({
         itemName: item.item_name,
         quantity,
-        unitCost: Number(pricing.unitCost),
+        unitCost: pricing.unitCost == null ? null : Number(pricing.unitCost),
         unitDesi: Number(item.unit_desi || 0),
-        lineCost: quantity * Number(pricing.unitCost),
+        lineCost:
+          pricing.unitCost == null ? null : quantity * Number(pricing.unitCost),
       });
     }
     const current = mappings.map((row) => {
       const item = currentItems.find(
         (candidate) => candidate.item_code === row.cost_item_code,
       );
+      const source = offerByItem.get(Number(item.id));
+      const price =
+        item.price_source === "GRATIS"
+          ? this._resolvedMappingPricing(item, row.quantity, source).unitCost
+          : (row.effective_unit_cost ?? item.unit_cost);
       return {
         itemName: item.item_name,
         quantity: Number(row.quantity),
-        unitCost: Number(row.effective_unit_cost ?? item.unit_cost),
+        unitCost: price == null ? null : Number(price),
         unitDesi: Number(item.unit_desi || 0),
-        lineCost:
-          Number(row.quantity) *
-          Number(row.effective_unit_cost ?? item.unit_cost),
+        lineCost: price == null ? null : Number(row.quantity) * Number(price),
       };
     });
     // Match CostEngine's NUMERIC arithmetic and CEIL; float accumulation can
@@ -3425,14 +3481,15 @@ class CostIntegrityService {
       const result = (
         await queryable.query(
           `SELECT
-        COALESCE(SUM((value->>'quantity')::numeric*(value->>'unitCost')::numeric),0) cost,
+        CASE WHEN COUNT(*) FILTER (WHERE value->>'unitCost' IS NULL)>0 THEN NULL
+          ELSE COALESCE(SUM((value->>'quantity')::numeric*(value->>'unitCost')::numeric),0) END cost,
         COALESCE($2::numeric,CEIL(COALESCE(SUM((value->>'quantity')::numeric*(value->>'unitDesi')::numeric),0))) effective_desi
         FROM jsonb_array_elements($1::jsonb)`,
           [JSON.stringify(rows), product.manual_desi_override],
         )
       ).rows[0];
       return {
-        cost: Number(result.cost),
+        cost: result.cost == null ? null : Number(result.cost),
         effectiveDesi: Number(result.effective_desi),
       };
     };

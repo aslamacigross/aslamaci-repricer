@@ -72,7 +72,7 @@ function productRow(product, { observedAt } = {}) {
     attributes.displayName || product?.name || "",
   ).trim();
   const selected = gratisPrice(product?.prices);
-  if (!productId || !productName || !selected.currentPrice) return null;
+  if (!productId || !productName) return null;
   const categories = Array.isArray(attributes.categories)
     ? attributes.categories
         .map((value) => String(value || "").trim())
@@ -100,6 +100,8 @@ function productRow(product, { observedAt } = {}) {
       online_price: minorPrice(product?.prices?.discountedPrice),
       gratis_card_price: selected.memberPrice,
       effective_price: selected.currentPrice,
+      price_observed_at: selected.currentPrice ? observedAt : null,
+      online_availability: gratisAvailability(product),
       effective_price_type: selected.priceType,
       promotion_label:
         String(product?.prices?.promotionLabel || "").trim() || null,
@@ -307,9 +309,10 @@ class GratisMarketService {
               },
             );
           }
+          const pageObservedAt = this.now().toISOString();
           for (const product of result.products) {
             productsObserved++;
-            const row = productRow(product, { observedAt });
+            const row = productRow(product, { observedAt: pageObservedAt });
             if (!row) continue;
             categorySeen.add(row.source_key);
             rows.set(row.source_key, row);

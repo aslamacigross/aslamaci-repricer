@@ -32,14 +32,14 @@ test("only preview uses pre-deploy and a verify-only start; restart and drain st
   );
 });
 
-async function setup042(db) {
+async function setup044(db) {
   await db.query(
     "CREATE TABLE schema_migrations(version TEXT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW())",
   );
   const client = await db.connect();
   try {
     for (const file of readdirSync(migrations)
-      .filter((name) => name.endsWith(".up.sql") && name < "043")
+      .filter((name) => name.endsWith(".up.sql") && name < "045")
       .sort()) {
       await client.query("BEGIN");
       await client.query(readFileSync(join(migrations, file), "utf8"));
@@ -73,6 +73,9 @@ async function fixtureState(db) {
         (SELECT to_jsonb(p)-'hb_cash_economics' FROM products p WHERE barcode='R2B-HB') AS product,
         (SELECT to_jsonb(c) FROM cost_items c WHERE item_code='R2B-COST') AS cost,
         (SELECT to_jsonb(m) FROM product_cost_mappings m WHERE barcode='R2B-HB') AS mapping,
+        (SELECT COUNT(*)::int FROM information_schema.columns WHERE table_schema='public'
+          AND is_nullable='YES' AND ((table_name='file_market_items' AND column_name='current_price')
+            OR (table_name='cost_items' AND column_name='unit_cost'))) AS gratis_nullable,
         (SELECT value FROM system_settings WHERE key='price_dispatch_gate_v1') AS gate,
         (SELECT jsonb_build_object('type',data_type,'nullable',is_nullable,'default',column_default)
          FROM information_schema.columns
@@ -82,16 +85,16 @@ async function fixtureState(db) {
 }
 
 test(
-  "real PG: failed pre-deploy stops startup, explicit recovery commits 044 once, runtime restart verifies only",
+  "real PG: failed pre-deploy stops startup, explicit recovery commits 045 once, runtime restart verifies only",
   { skip: !process.env.ASLAMACI_DISPOSABLE_PG_ROOT, timeout: 45000 },
   async (t) => {
     const db = await createDisposablePostgres();
     t.after(() => db.end());
-    await setup042(db);
+    await setup044(db);
     const before = await fixtureState(db);
-    assert.equal(before.ledger.length, 44);
-    assert.equal(before.ledger.at(-1).version, "042_safe_cost_operations");
-    assert.equal(before.column, null);
+    assert.equal(before.ledger.length, 45);
+    assert.equal(before.ledger.at(-1).version, "044_hb_cash_economy");
+    assert.equal(before.gratis_nullable, 0);
     const name = (await db.query("SELECT current_database() AS name")).rows[0]
       .name;
     const socket = encodeURIComponent(process.env.ASLAMACI_DISPOSABLE_PG_ROOT);
@@ -112,13 +115,16 @@ test(
       });
 
     await t.test(
-      "wrong environment and runtime before 044 exit without changes",
+      "wrong environment and runtime before 045 exit without changes",
       async () => {
         await assert.rejects(
           run(preDeploy, { RAILWAY_ENVIRONMENT_NAME: "production" }),
           /requires preview-v2/,
         );
-        await assert.rejects(run(startup), /Pending: 044_hb_cash_economy/);
+        await assert.rejects(
+          run(startup),
+          /Pending: 045_gratis_catalog_identity/,
+        );
         assert.deepEqual(await fixtureState(db), before);
       },
     );
@@ -131,7 +137,7 @@ test(
           await owner.query("SELECT pg_advisory_lock(21031, 1)");
           const refused = assert.rejects(
             run(preDeploy),
-            /Pending: 042_safe_cost_operations, 044_hb_cash_economy/,
+            /Pending: 042_safe_cost_operations, 045_gratis_catalog_identity/,
           );
           try {
             let waiting = false;
@@ -153,10 +159,15 @@ test(
             await owner.query("SELECT pg_advisory_unlock(21031, 1)");
           }
           await refused;
-          assert.equal((await fixtureState(db)).column, null);
+          assert.equal((await fixtureState(db)).gratis_nullable, 0);
           await owner.query(
             "INSERT INTO schema_migrations(version,applied_at) VALUES($1,$2)",
-            ["042_safe_cost_operations", before.ledger.at(-1).applied_at],
+            [
+              "042_safe_cost_operations",
+              before.ledger.find(
+                (row) => row.version === "042_safe_cost_operations",
+              ).applied_at,
+            ],
           );
         } finally {
           owner.release();
@@ -165,17 +176,22 @@ test(
     );
 
     await t.test(
-      "products lock timeout rolls back and a failed pre-deploy does not reach startup",
+      "supplier catalog lock timeout rolls back and a failed pre-deploy does not reach startup",
       async () => {
         const blocker = await db.connect();
         try {
           await blocker.query("BEGIN");
-          await blocker.query("LOCK TABLE products IN ACCESS SHARE MODE");
+          await blocker.query(
+            "LOCK TABLE file_market_items IN ACCESS SHARE MODE",
+          );
           await assert.rejects(
             run(`${preDeploy} && ${startup}`, { PORT: "-1" }),
             (error) => {
               assert.equal(error.code, 1);
-              assert.match(error.stderr, /044_hb_cash_economy.*lock timeout/);
+              assert.match(
+                error.stderr,
+                /045_gratis_catalog_identity.*lock timeout/,
+              );
               assert.doesNotMatch(
                 error.stdout,
                 /ERR_SOCKET_BAD_PORT|server_started/,
@@ -197,8 +213,12 @@ test(
         await run(preDeploy);
         const after = await fixtureState(db);
         assert.deepEqual(after.ledger.slice(0, -1), before.ledger);
-        assert.equal(after.ledger.length, 45);
-        assert.equal(after.ledger.at(-1).version, "044_hb_cash_economy");
+        assert.equal(after.ledger.length, 46);
+        assert.equal(after.gratis_nullable, 2);
+        assert.equal(
+          after.ledger.at(-1).version,
+          "045_gratis_catalog_identity",
+        );
         assert.deepEqual(after.column, {
           type: "jsonb",
           nullable: "YES",
@@ -219,12 +239,14 @@ test(
           /ERR_SOCKET_BAD_PORT/,
         );
         assert.deepEqual(await fixtureState(db), after);
-        // A second pre-deploy must not attempt 044 DDL, which would need
-        // ACCESS EXCLUSIVE on products and time out behind this reader.
+        // A second pre-deploy must not attempt 045 DDL, which would need
+        // ACCESS EXCLUSIVE on file_market_items and time out behind this reader.
         const reader = await db.connect();
         try {
           await reader.query("BEGIN");
-          await reader.query("LOCK TABLE products IN ACCESS SHARE MODE");
+          await reader.query(
+            "LOCK TABLE file_market_items IN ACCESS SHARE MODE",
+          );
           await run(preDeploy);
           assert.deepEqual(await fixtureState(db), after);
         } finally {
