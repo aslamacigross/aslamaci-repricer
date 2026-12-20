@@ -1,12 +1,12 @@
 # Implementation Status
 
-Son güncelleme: 2026-12-19 (Europe/Istanbul)
+Son güncelleme: 2026-12-20 (Europe/Istanbul)
 
 ## ERP 3.0 Release Train — 6 Aralık 2026
 
 Canlı canonical, Railway `preview-v2` ve GitHub `release/preview-v2-r1`.
-Exact SHA `59c0ab080342e6fff9be136e0a02e52bed69a2ee`, Railway deployment
-`24c1fc59-2096-47d1-9179-78a0d7582bd2`. Ayrı Railway `production` ortamı
+Exact SHA `d333b087e4e518ff3a9228d0af0ab0f4d3541176`, Railway deployment
+`402329a0-ff12-4ddd-94bb-661fd260f05e`. Ayrı Railway `production` ortamı
 `release/production` ve `d1e30d13c21f4e8504601b99fcf909b23fd55295` üzerinde.
 Canlı sıra R1 → R2A → R2B → R4A → birleşik R3A + R4D → açık R3B/C ve R4B/C → R5 → R6.
 Lokal hazırlık bağımsız yürüyebilir.
@@ -46,6 +46,17 @@ uyguluyor. %0 sınırı kapatır ve ekonomik tabanlar sürer.
 Trendyol Harras 8695632365478 salt okunur takipte 1.071,53 TL, ERP
 tabanı 1.231,43 TL ve model katkısı −84,11 TL. #54910 makbuzsuz
 SENDING olarak korunuyor. Ayrı ticari koruma kararı açık.
+
+### 20 Aralık — Şemasız birleşik canlı geçiş
+
+Preview-v2 exact `d333b087e4e518ff3a9228d0af0ab0f4d3541176` yayında.
+Önceki replica kaldırıldı, production ayrımı, 044/45 ve sıfır pending
+korundu. Gate 15:43:10–15:46:51 TSİ arasında 221,112 saniye kapalı kaldı.
+Ayrı günlük limit %100 → %0. Genel tek işlem %0 ve diğer kullanıcı ayarları
+korundu. DB ve audit kanıtı `6127406`. 15:20:05 TSİ AES-256 snapshot,
+5.183.286.412 bayt, SHA256/TOC/tam decode doğrulandı. Finance PARTIAL
+sipariş kohortu, salt okunur Recovery, Products ve File Market API geçti.
+TY/HB ilk doğal çalışma gözlemi devam ediyor.
 
 ### 20 Aralık — R3A/R4D 24 saat doğal kabul
 
