@@ -265,6 +265,8 @@ function systemRoutes({
       const previews = await repricer.preview(
         result.items.map((item) => item.barcode),
         marketplace,
+        undefined,
+        { showExecutionBlockers: true },
       );
       const previewByBarcode = new Map(
         previews.map((preview) => [preview.barcode, preview]),
@@ -282,6 +284,7 @@ function systemRoutes({
             preview_expected_profit: preview?.expectedProfit ?? null,
             preview_reason: preview?.reason || "Fiyat korunuyor",
             preview_blocked_reasons: preview?.blockedReasons || [],
+            preview_open_action: preview?.openAction ?? null,
             preview_target_rank: preview?.targetRank ?? item.rank ?? null,
             preview_effective_undercut: preview?.effectiveUndercut ?? null,
           };

@@ -46,6 +46,9 @@ function actionFilter({ status, barcode, marketplace } = {}) {
   return { params, where };
 }
 
+const OPEN_ACTION_PREDICATE = `status IN('PENDING','APPROVED','SENDING','AWAITING_RESULT')
+       AND NOT(status IN('PENDING','APPROVED') AND expires_at IS NOT NULL AND expires_at<NOW())`;
+
 class ActionRepository {
   constructor(db, withTransaction, { costEngine } = {}) {
     this.db = db;
@@ -122,12 +125,27 @@ class ActionRepository {
         `SELECT * FROM repricer_actions WHERE barcode=$1
        AND ($2::text IS NULL OR marketplace=$2)
        AND ($3::bigint IS NULL OR id<>$3)
-       AND status IN('PENDING','APPROVED','SENDING','AWAITING_RESULT')
-       AND NOT(status IN('PENDING','APPROVED') AND expires_at IS NOT NULL AND expires_at<NOW())
-       ORDER BY created_at DESC LIMIT 1`,
+       AND ${OPEN_ACTION_PREDICATE}
+       ORDER BY created_at DESC,id DESC LIMIT 1`,
         [barcode, marketplace, excludeId],
       )
     ).rows[0];
+  }
+
+  async findOpenForBarcodes(barcodes, marketplace, client = this.db) {
+    if (!barcodes.length) return [];
+    return (
+      await client.query(
+        `SELECT sku.barcode, o.id, o.status
+         FROM unnest($1::text[]) AS sku(barcode)
+         JOIN LATERAL (
+           SELECT id,status FROM repricer_actions
+           WHERE barcode=sku.barcode AND marketplace=$2 AND ${OPEN_ACTION_PREDICATE}
+           ORDER BY created_at DESC,id DESC LIMIT 1
+         ) o ON TRUE`,
+        [barcodes, marketplace],
+      )
+    ).rows;
   }
 
   async openAutomationActions(marketplace = "TRENDYOL", limit = 200) {

@@ -92,7 +92,12 @@ class RepricerService {
     ).rows;
   }
 
-  async preview(barcode, marketplace = "TRENDYOL", queryable = this.db) {
+  async preview(
+    barcode,
+    marketplace = "TRENDYOL",
+    queryable = this.db,
+    { showExecutionBlockers = false } = {},
+  ) {
     if (Array.isArray(barcode) && barcode.length === 0) return [];
     const normalizedMarketplace = this.ensureSupportedMarketplace(marketplace);
     const global = await this.globalSettings(queryable);
@@ -253,6 +258,11 @@ class RepricerService {
       }
       results.push({
         ...proposal,
+        ...(showExecutionBlockers &&
+        proposal.action !== "KORU" &&
+        product.mode !== "AUTOMATIC"
+          ? { executionBlocker: "AUTOMATIC_MODE_REQUIRED" }
+          : {}),
         ...(pilotCandidate ? { pilotCandidate: true } : {}),
         ...(floorBatches.has(product.barcode)
           ? { floorRecoveryCandidate: true }
@@ -264,7 +274,26 @@ class RepricerService {
         netProfitBefore: Number(product.calculated_net_profit || 0),
       });
     }
-    return results;
+    if (!showExecutionBlockers) return results;
+    const open = await this.actions.findOpenForBarcodes(
+      results.filter((row) => row.action !== "KORU").map((row) => row.barcode),
+      normalizedMarketplace,
+      queryable,
+    );
+    const openByBarcode = new Map(open.map((row) => [row.barcode, row]));
+    return results.map(({ executionBlocker, ...row }) => {
+      const openAction = openByBarcode.get(row.barcode);
+      const blockedReasons = [...row.blockedReasons];
+      if (executionBlocker) blockedReasons.push(executionBlocker);
+      if (openAction) blockedReasons.push("OPEN_ACTION_EXISTS");
+      return {
+        ...row,
+        blockedReasons,
+        ...(openAction && {
+          openAction: { id: String(openAction.id), status: openAction.status },
+        }),
+      };
+    });
   }
 
   async generate({ barcode, source = "WEB", marketplace = "TRENDYOL" } = {}) {

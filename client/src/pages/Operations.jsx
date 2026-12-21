@@ -69,6 +69,9 @@ const SAFETY_REASON_LABELS = {
     "Üründe manuel fiyat kilidi aktif. Özel komisyon veya kampanya bitene kadar otomatik repricer devre dışı.",
   LEARNING_PAUSED: "Bu üründe öğrenme duraklatılmış.",
   AUTO_UPDATE_DISABLED: "Ürün auto update kapalı.",
+  AUTOMATIC_MODE_REQUIRED: "Ürün otomatik fiyat uygulama modunda değil.",
+  OPEN_ACTION_EXISTS:
+    "Bu ürün için açık fiyat aksiyonu bulunuyor. Yeni bir aksiyon oluşturulamaz.",
   GLOBAL_REPRICER_DISABLED: "Global repricer kapalı.",
   DRY_RUN: "Dry-run açık; gerçek fiyat gönderimi yapılmaz.",
   CHANGE_TOO_SMALL: "Fiyat değişimi anlamlı minimum tutarın altında.",
@@ -599,6 +602,7 @@ function buyboxPreviewDetail(row) {
     learnedUndercut: row.learned_price_cut_tl,
     confidence: row.confidence_score,
     blockedReasons: row.preview_blocked_reasons || [],
+    openAction: row.preview_open_action,
   };
 }
 
@@ -942,6 +946,11 @@ function RepricerPreviewDetail({ item, onClose }) {
         </section>
         <section>
           <h3>Güvenlik durumu</h3>
+          {item.openAction && (
+            <p>
+              Açık aksiyon #{item.openAction.id} · {item.openAction.status}
+            </p>
+          )}
           {blockedReasons.length ? (
             <div className="safety-list">
               {blockedReasons.map((reason) => (
