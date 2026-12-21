@@ -5,7 +5,9 @@ const DEFAULT_GRATIS_PREFERENCE = Object.freeze({
   useEligiblePrices: true,
 });
 const MEMBERSHIP_TYPE = "GRATIS_GOLD_PLATINUM_ONLINE";
-const CARD_TYPE = "GRATIS_CARD_ONLINE";
+// Keep the persisted type recognized by the 045 forward-recovery guard.
+const CARD_PROGRAM = "GRATIS_CARD";
+const GOLD_PLATINUM_PROGRAM = "GOLD_PLATINUM";
 const CATALOG_SOURCE = "GRATIS_ONLINE_CATALOG";
 const GOLD_PLATINUM_LABELS = [
   "Gold&Platinum Özel Fiyat",
@@ -22,10 +24,10 @@ function catalogMemberOffer(row, preference) {
   const raw = row.raw_data || {};
   const observed = Date.parse(row.observed_at);
   const amount = raw.gratis_card_price;
-  const type = GOLD_PLATINUM_LABELS.includes(raw.promotion_label)
-    ? MEMBERSHIP_TYPE
+  const program = GOLD_PLATINUM_LABELS.includes(raw.promotion_label)
+    ? GOLD_PLATINUM_PROGRAM
     : CARD_LABELS.includes(raw.promotion_label)
-      ? CARD_TYPE
+      ? CARD_PROGRAM
       : null;
   if (
     preference?.useEligiblePrices !== true ||
@@ -34,7 +36,7 @@ function catalogMemberOffer(row, preference) {
     typeof raw.product_id !== "string" ||
     !raw.product_id ||
     row.source_key !== `gratis-api:${raw.product_id}` ||
-    !type ||
+    !program ||
     raw.promotion_condition !== CATALOG_CONDITION ||
     raw.currency !== "TRY" ||
     raw.historical_price_only ||
@@ -47,7 +49,8 @@ function catalogMemberOffer(row, preference) {
     return null;
 
   return {
-    type,
+    type: MEMBERSHIP_TYPE,
+    program,
     source: CATALOG_SOURCE,
     unitPrice: amount,
     expiresAtMs: observed + OFFER_FRESHNESS_MS,
@@ -108,7 +111,7 @@ function verifiedMemberOffer(
 
 function gratisPriceForQuantity(offer, quantity) {
   const tier = offer.raw_data?.verified_gold_platinum;
-  return [MEMBERSHIP_TYPE, CARD_TYPE].includes(tier?.type) &&
+  return tier?.type === MEMBERSHIP_TYPE &&
     tier.expiresAtMs > Date.now() &&
     Number(quantity) > 0
     ? { unitPrice: tier.unitPrice, tier }
@@ -140,11 +143,9 @@ function blockedGratisCostSql(p) {
     "WHERE gl.cost_item_code=gc.item_code AND gl.status='APPROVED' AND go.supplier_code='GRATIS' AND (" +
     gratisOfferUsableSql("go") +
     ") AND go.current_price=gc.unit_cost AND (" +
-    "NOT COALESCE(gm.supplier_price_tier->>'type' IN ('" +
+    "NOT COALESCE(gm.supplier_price_tier->>'type'='" +
     MEMBERSHIP_TYPE +
-    "','" +
-    CARD_TYPE +
-    "'),FALSE) OR (" +
+    "',FALSE) OR (" +
     "go.raw_data->'verified_gold_platinum'=gm.supplier_price_tier AND " +
     "CASE WHEN jsonb_typeof(gm.supplier_price_tier->'expiresAtMs')='number' THEN " +
     "(gm.supplier_price_tier->>'expiresAtMs')::numeric>EXTRACT(EPOCH FROM NOW())*1000 ELSE FALSE END AND " +
@@ -161,23 +162,21 @@ function blockedGratisCostSql(p) {
     "go.raw_data->>'currency'='TRY' AND " +
     "go.raw_data->>'promotion_condition'='" +
     CATALOG_CONDITION +
-    "' AND ((gm.supplier_price_tier->>'type'='" +
-    MEMBERSHIP_TYPE +
+    "' AND ((gm.supplier_price_tier->>'program'='" +
+    GOLD_PLATINUM_PROGRAM +
     "' AND go.raw_data->>'promotion_label' IN (" +
     GOLD_PLATINUM_LABELS.map((label) => "'" + label + "'").join(",") +
-    ")) OR (gm.supplier_price_tier->>'type'='" +
-    CARD_TYPE +
+    ")) OR (gm.supplier_price_tier->>'program'='" +
+    CARD_PROGRAM +
     "' AND go.raw_data->>'promotion_label' IN (" +
     CARD_LABELS.map((label) => "'" + label + "'").join(",") +
     "))) AND go.raw_data->'gratis_card_price'=gm.supplier_price_tier->'unitPrice' AND " +
     "CASE WHEN jsonb_typeof(gm.supplier_price_tier->'unitPrice')='number' THEN " +
     "gm.effective_unit_cost=(gm.supplier_price_tier->>'unitPrice')::numeric ELSE FALSE END) OR " +
-    "(gm.supplier_price_tier->>'type'='" +
-    MEMBERSHIP_TYPE +
-    "' AND EXISTS (SELECT 1 FROM system_settings gs WHERE gs.key='" +
+    "EXISTS (SELECT 1 FROM system_settings gs WHERE gs.key='" +
     GRATIS_TERMS_KEY +
     "' AND " +
-    "gs.value->(go.raw_data->>'product_id')=gm.supplier_price_tier->'terms'))))))))"
+    "gs.value->(go.raw_data->>'product_id')=gm.supplier_price_tier->'terms')))))))"
   );
 }
 

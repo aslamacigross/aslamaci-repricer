@@ -242,14 +242,15 @@ test(
         Number((await products.get("G")).calculated_product_cost),
         1200,
       );
-      assert.equal(
-        (
-          await db.query(
-            "SELECT supplier_price_tier FROM product_cost_mappings",
-          )
-        ).rows[0].supplier_price_tier.type,
-        "GRATIS_CARD_ONLINE",
+      const memberTier = (
+        await db.query("SELECT supplier_price_tier FROM product_cost_mappings")
+      ).rows[0].supplier_price_tier;
+      assert.equal(memberTier.type, "GRATIS_GOLD_PLATINUM_ONLINE");
+      assert.equal(memberTier.program, "GRATIS_CARD");
+      await db.query(
+        "UPDATE products SET data_complete=TRUE WHERE barcode='G'",
       );
+      assert.equal((await products.get("G")).data_complete, true);
 
       await importRow({
         ...catalogOffer,

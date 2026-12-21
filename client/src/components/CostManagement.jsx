@@ -1683,10 +1683,13 @@ export function CostAssignmentEditor({
           const draftError = quantityError(draft);
           const unchanged = Number(draft) === Number(row.quantity);
           const costUnknown = row.supplier_cost_status === "UNKNOWN";
-          const memberPrice = {
-            GRATIS_GOLD_PLATINUM_ONLINE: "Gratis Gold & Platinum",
-            GRATIS_CARD_ONLINE: "Gratis Kart",
-          }[row.supplier_price_tier?.type];
+          const tier = row.supplier_price_tier;
+          const memberPrice =
+            tier?.type === "GRATIS_GOLD_PLATINUM_ONLINE"
+              ? tier.program === "GRATIS_CARD"
+                ? "Gratis Kart"
+                : "Gratis Gold & Platinum"
+              : null;
           return (
             <article className="cost-component-card" key={row.id}>
               <div className="cost-component-main">

@@ -44,3 +44,9 @@ observation, disabled account price preference or changed price invalidates the
 cached member amount. The observation freshness window is independent of the
 campaign end date. A membership label does not override source identity, price
 validity or the nullable catalog cost checks.
+
+Both automatic membership programs retain the 045 persisted membership type.
+The source and program distinguish new online catalog observations. The
+existing 045 forward recovery recognizes that type and blocks the saved
+member price for affected recipes until its next valid standard-price sync.
+Unpriced identities remain searchable at 045. No schema downgrade is needed.
