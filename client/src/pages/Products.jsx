@@ -585,11 +585,9 @@ const bulkDefaults = {
   price_cut_tl: "",
   max_increase_tl: "",
   max_single_change_pct: "",
-  max_daily_change_pct: "",
   minimum_profit_tl: "",
   min_change_interval_minutes: "",
   daily_action_limit: "",
-  buybox_max_age_minutes: "",
   blacklisted: false,
   note: "",
 };
@@ -615,11 +613,9 @@ function cleanBulkSettings(form) {
     "price_cut_tl",
     "max_increase_tl",
     "max_single_change_pct",
-    "max_daily_change_pct",
     "minimum_profit_tl",
     "min_change_interval_minutes",
     "daily_action_limit",
-    "buybox_max_age_minutes",
   ]) {
     if (form[key] !== "" && form[key] != null)
       settings[key] = Number(form[key]);
@@ -1133,10 +1129,13 @@ export function SettingsForm({
             <p>
               {s.mode === "AUTOMATIC" &&
               s.auto_update &&
+              timing.job?.enabled &&
+              !s.blacklisted &&
+              !detail.locked &&
               policy.repricerEnabled &&
               !policy.dryRun
                 ? "Otomatik değerlendirme seçili. Gate, güncel veri ve açık işlem kontrolleri geçerli."
-                : "Ürün veya genel ayarlar otomatik gönderime kapalı."}{" "}
+                : "Ürün, job veya genel ayarlardan biri otomatik gönderime kapalı."}{" "}
               Buybox geçerliliği {policy.buyboxMaxAgeMinutes} dk. Günlük
               otomatik düşüş{" "}
               {policy.maxDailyDecreasePct > 0
@@ -1148,18 +1147,19 @@ export function SettingsForm({
               Tek işlem oranı %{s.max_single_change_pct ?? policy.maxChangePct}{" "}
               ({s.max_single_change_pct == null ? "genel" : "ürün"}).{" "}
               {policy.unlimitedIncrease || s.unlimited_increase
-                ? "Artış serbest ayarı etkin. TL tavanı uygulanmaz, kâr yoklaması adımlı kalır."
-                : "Artışta ürün tavanı ve öğrenilmiş adım dikkate alınır."}
+                ? "Genel veya ürün artış serbest ayarı etkin. TL tavanı uygulanmaz, kâr yoklaması adımlı kalır."
+                : "Artışta ürün TL tavanı veya boşsa genel değer ve öğrenilmiş adım dikkate alınır."}
             </p>
           </>
         ) : (
           <p>Etkin iş aralığı doğrulanamadı.</p>
         )}
         <p>
-          Bekleme son fiyat değişiminden başlar. Sorgulama sıklığını
-          değiştirmez. Boş bırakılırsa bekleme 30 dk ve günlük adet 3 olur.
-          Otomatik geri dönüş bu iki denetimden muaftır. Minimum fiyat ve kâr
-          kontrolleri sürer.
+          Bekleme ERP fiyatı doğruladığı anda başlar. Sorgulama sıklığını
+          değiştirmez. Boş bırakılırsa bekleme 30 dk ve günlük adet 3 olur. Adet
+          veritabanı gününde, otomatik günlük düşüş Türkiye gününde sayılır.
+          Bağlı otomatik geri dönüş bekleme ve adetten muaftır. Minimuma
+          toparlama bu muafiyeti kullanmaz.
         </p>
         {invalid && (
           <p role="alert">

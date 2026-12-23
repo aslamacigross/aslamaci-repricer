@@ -545,6 +545,9 @@ class HepsiburadaActionService {
       const settings = product.settings || {};
       const effectiveSettings = {
         ...settings,
+        max_increase_tl: settings.max_increase_tl ?? global.defaultMaxIncrease,
+        max_single_change_pct:
+          settings.max_single_change_pct ?? global.maxChangePct,
         learned_price_cut_tl: product.learning?.learned_price_cut_tl,
         learned_max_increase_tl: product.learning?.learned_max_increase_tl,
         learning_paused: product.learning?.paused,

@@ -563,12 +563,14 @@ function systemRoutes({
             "VALIDATION_ERROR",
           );
         if (
-          key === "global_max_price_change_pct" &&
+          ["global_max_price_change_pct", "default_max_increase_tl"].includes(
+            key,
+          ) &&
           typeof value !== "number" &&
           (typeof value !== "string" || !value.trim())
         )
           throw new AppError(
-            "Tek işlem limiti için 0 veya pozitif sayı girin",
+            "Limit için 0 veya pozitif sayı girin",
             400,
             "VALIDATION_ERROR",
           );

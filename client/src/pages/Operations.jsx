@@ -1894,7 +1894,10 @@ function Settings({ notify, setDryRun, marketplace }) {
           {[
             ["default_target_profit", "Varsayılan minimum kâr"],
             ["default_price_cut_tl", "Varsayılan fiyat kırma"],
-            ["default_max_increase_tl", "Varsayılan maksimum artış"],
+            [
+              "default_max_increase_tl",
+              "Varsayılan artış tavanı TL (0 sınırsız)",
+            ],
             [
               "global_max_price_change_pct",
               "Varsayılan tek işlem % (0 sınırsız, ürün öncelikli)",
@@ -1923,6 +1926,7 @@ function Settings({ notify, setDryRun, marketplace }) {
                     ...form,
                     [key]:
                       [
+                        "default_max_increase_tl",
                         "global_max_price_change_pct",
                         "global_max_daily_decrease_pct",
                       ].includes(key) && e.target.value === ""
