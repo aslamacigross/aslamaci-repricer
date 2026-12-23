@@ -41,6 +41,51 @@ class HepsiburadaCashEconomyService {
     Object.assign(this, { db, hepsiburada, floor, config, now });
   }
   policy() {
+    const p = this.configuredPolicy();
+    if (p.contract?.scope !== "CURRENT_PRICE_ONLY") return p;
+    requireCash(
+      p.mode === "SHADOW" && p.entries.length === 1,
+      "HB_CURRENT_SHADOW_SCOPE",
+    );
+    return { mode: "OFF", entries: [], revision: hash({ mode: "OFF" }) };
+  }
+
+  async currentShadow(product) {
+    const p = this.configuredPolicy();
+    if (
+      !product ||
+      p.mode !== "SHADOW" ||
+      p.contract?.scope !== "CURRENT_PRICE_ONLY" ||
+      p.entries.length !== 1 ||
+      !this.scope(product, p)
+    )
+      return null;
+    const now = this.now();
+    const key = hash([
+      p.revision,
+      product.barcode,
+      product.updated_at,
+      product.my_price,
+      product.commission_rate,
+      product.calculated_product_cost,
+    ]);
+    if (this.readFlight)
+      return this.readFlight.key === key
+        ? this.readFlight.result
+        : { status: "BUSY", pricingAuthorized: false };
+    if (this.retryAfter > now)
+      return { status: "COOLDOWN", pricingAuthorized: false };
+    const result = require("./hb-shadow-comparison")
+      .shadowComparison(this, product, p)
+      .catch(() => ({ status: "UNKNOWN", pricingAuthorized: false }))
+      .finally(() => {
+        this.readFlight = null;
+        this.retryAfter = this.now() + MAX_AGE_MS;
+      });
+    this.readFlight = { key, result };
+    return result;
+  }
+  configuredPolicy() {
     const c = this.config();
     const mode = c.hepsiburadaCashEconomyMode || "OFF";
     requireCash(

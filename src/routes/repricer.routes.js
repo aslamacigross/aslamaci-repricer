@@ -44,12 +44,26 @@ function repricerRoutes({
   );
   r.post(
     "/repricer/preview",
-    asyncRoute(async (req, res) =>
-      res.json({
-        status: "ok",
-        items: await repricer.preview(req.body.barcode, marketplace(req)),
-      }),
-    ),
+    asyncRoute(async (req, res) => {
+      const m = marketplace(req),
+        sku = req.body.barcode;
+      const items = await repricer.preview(sku, m);
+      let shadow = null;
+      if (
+        m === "HEPSIBURADA" &&
+        typeof sku === "string" &&
+        sku &&
+        items.length === 1 &&
+        repricer.hbCashEconomy?.policy().mode === "OFF" &&
+        repricer.hbCashEconomy?.configuredPolicy?.().contract?.scope ===
+          "CURRENT_PRICE_ONLY"
+      ) {
+        const rows = await repricer.candidates(sku, m);
+        if (rows.length === 1 && rows[0].barcode === sku)
+          shadow = await repricer.hbCashEconomy.currentShadow(rows[0]);
+      }
+      res.json({ status: "ok", items, ...(shadow && { shadow }) });
+    }),
   );
   r.post(
     "/repricer/generate-actions",
