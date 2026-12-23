@@ -1,6 +1,8 @@
+const { currentComparison } = require("./hb-current-comparison");
 const { createHash } = require("node:crypto");
 const {
   cashSnapshot,
+  commissionCash,
   cashContribution,
   cashFloorScenario,
 } = require("./hepsiburada-commission-cash");
@@ -374,7 +376,7 @@ function economicProfile({
       error.code,
     );
   }
-  let snapshot, minimum, contribution;
+  let snapshot, minimum, contribution, currentCommission;
   const money = cost &&
     expenseValid && {
       productCost: cost.cost,
@@ -418,9 +420,19 @@ function economicProfile({
     Number(product.settings?.minimum_profit_tl ?? 0),
   );
   if (!blockers.length) {
+    const original = snapshot.evidence.commission;
+    // The authenticated observation is pre-discount. Seller funding changes
+    // both revenue and taxable base, but never the immutable listing snapshot.
+    const base =
+      minor(campaign.buyerRevenue) + minor(campaign.hbFundedDiscount);
+    currentCommission = commissionCash({
+      ...original,
+      commissionBase: Number(base) / 100,
+      skuRate: original.originalSkuRate,
+    });
     contribution = cashContribution({
       ...money,
-      commission: snapshot.evidence.commission,
+      commission: currentCommission,
       buyerRevenue: campaign.buyerRevenue,
       hbFundedDiscount: campaign.hbFundedDiscount,
     });
@@ -494,8 +506,8 @@ function economicProfile({
     ["CONFLICT", "STALE", "UNKNOWN"].find((s) =>
       blockers.some((b) => b.state === s),
     ) || "VERIFIED";
-  const expiresAt =
-    state === "VERIFIED"
+  const comparisonExpiry =
+    contribution !== undefined
       ? iso(
           Math.min(
             Date.parse(coverage.listing.expiresAt),
@@ -507,6 +519,9 @@ function economicProfile({
           ),
         )
       : iso(now);
+  // An unquoted target still blocks the full profile and cache. Only the
+  // observed listing comparison has its own, bounded evidence lifetime.
+  const expiresAt = state === "VERIFIED" ? comparisonExpiry : iso(now);
   const profile = {
     version: VERSION,
     state,
@@ -516,6 +531,17 @@ function economicProfile({
     policyRevision: policy.revision,
     localFingerprint,
     pricingAuthorized: false,
+    currentPrice:
+      contribution === undefined
+        ? null
+        : currentComparison({
+            listing: listingPrice,
+            campaign,
+            costs: money,
+            commission: currentCommission,
+            expiresAt: comparisonExpiry,
+            now,
+          }),
     blockers,
     coverage,
     comparison:

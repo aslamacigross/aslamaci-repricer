@@ -254,7 +254,7 @@ test(
     const [seller] = await service().collect([scope]);
     assert.equal(seller.coverage.campaign.financing, "SELLER");
     assert.deepEqual(seller.comparison, {
-      contribution: -54.32,
+      contribution: -39.43,
       minimum: null,
       minimumShipping: null,
     });
@@ -262,7 +262,8 @@ test(
     profile.sellerFundedDiscount = 23;
     const [shared] = await service().collect([scope]);
     assert.equal(shared.coverage.campaign.financing, "SHARED");
-    assert.equal(shared.comparison.contribution, -4.32);
+    assert.equal(shared.comparison.contribution, 0.37);
+    assert.equal(shared.currentPrice.sellerRevenue, 706.99);
     assert.equal(shared.state, "UNKNOWN");
     assert.equal(shared.pricingAuthorized, false);
   },
@@ -325,6 +326,7 @@ test(
     const [conflict] = await service().collect([scope]);
     assert.equal(conflict.state, "CONFLICT");
     assert.equal(conflict.comparison, null);
+    assert.equal(conflict.currentPrice, null);
     assert.ok(
       conflict.blockers.some(
         (b) => b.code === "HB_R3A_COMMISSION_PRICE_MISMATCH",
@@ -335,6 +337,14 @@ test(
     const [observed] = await service().collect([scope]);
     assert.equal(observed.comparison.contribution, 18.68);
     assert.equal(observed.comparison.minimum, null);
+    assert.equal(observed.currentPrice.cashContribution, 18.68);
+    assert.equal(observed.currentPrice.contributionAtQuotedRate, 43.5);
+    assert.equal(observed.currentPrice.pricingAuthorized, false);
+    assert.equal(observed.expiresAt, observed.checkedAt);
+    assert.ok(
+      Date.parse(observed.currentPrice.expiresAt) >
+        Date.parse(observed.checkedAt),
+    );
     assert.ok(
       observed.blockers.some(
         (b) => b.code === "HB_R3A_TARGET_COMMISSION_UNVERIFIED",
