@@ -1,3 +1,4 @@
+const { currentComparison } = require("./hb-current-comparison");
 const { createHash } = require("node:crypto");
 const {
   cashSnapshot,
@@ -494,8 +495,8 @@ function economicProfile({
     ["CONFLICT", "STALE", "UNKNOWN"].find((s) =>
       blockers.some((b) => b.state === s),
     ) || "VERIFIED";
-  const expiresAt =
-    state === "VERIFIED"
+  const comparisonExpiry =
+    contribution !== undefined
       ? iso(
           Math.min(
             Date.parse(coverage.listing.expiresAt),
@@ -507,6 +508,9 @@ function economicProfile({
           ),
         )
       : iso(now);
+  // An unquoted target still blocks the full profile and cache. Only the
+  // observed listing comparison has its own, bounded evidence lifetime.
+  const expiresAt = state === "VERIFIED" ? comparisonExpiry : iso(now);
   const profile = {
     version: VERSION,
     state,
@@ -516,6 +520,17 @@ function economicProfile({
     policyRevision: policy.revision,
     localFingerprint,
     pricingAuthorized: false,
+    currentPrice:
+      contribution === undefined
+        ? null
+        : currentComparison({
+            listing: listingPrice,
+            campaign,
+            costs: money,
+            commission: snapshot.evidence.commission,
+            expiresAt: comparisonExpiry,
+            now,
+          }),
     blockers,
     coverage,
     comparison:
