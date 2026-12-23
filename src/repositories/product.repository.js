@@ -103,7 +103,12 @@ class ProductRepository {
     );
     params.push(limit, offset);
     const data = await this.db.query(
-      `SELECT p.*, (p.data_complete AND NOT gratis.unknown) AS data_complete,
+      `WITH page_rows AS MATERIALIZED (
+         SELECT p.* FROM products p WHERE ${where.join(" AND ")}
+         ORDER BY ${sort} ${direction} NULLS LAST,p.barcode
+         LIMIT $${params.length - 1} OFFSET $${params.length}
+       )
+       SELECT p.*, (p.data_complete AND NOT gratis.unknown) AS data_complete,
               CASE WHEN gratis.unknown THEN 'SUPPLIER_COST_UNKNOWN' ELSE p.data_status END AS data_status,
               CASE WHEN NOT gratis.unknown THEN p.calculated_product_cost END AS calculated_product_cost,
               CASE WHEN NOT gratis.unknown THEN p.calculated_total_cost END AS calculated_total_cost,
@@ -116,17 +121,16 @@ class ProductRepository {
               COALESCE(rl.learned_price_cut_tl, 0) AS learned_price_cut_tl,
               la.action AS last_action,la.status AS last_action_status,
               la.proposed_price AS last_proposed_price,la.reason AS last_action_reason
-       FROM products p
+       FROM page_rows p
        LEFT JOIN product_settings ps ON ps.marketplace = p.marketplace AND ps.barcode = p.barcode
        LEFT JOIN repricer_learning rl ON rl.marketplace = p.marketplace AND rl.barcode = p.barcode
        LEFT JOIN LATERAL (
          SELECT action,status,proposed_price,reason FROM repricer_actions ra
          WHERE ra.marketplace=p.marketplace AND ra.barcode=p.barcode
-         ORDER BY created_at DESC LIMIT 1
+         ORDER BY created_at DESC,id DESC LIMIT 1
        ) la ON TRUE
-       CROSS JOIN LATERAL (SELECT ${blockedGratisCostSql("p")} AS unknown) gratis
-       WHERE ${where.join(" AND ")} ORDER BY ${sort} ${direction} NULLS LAST
-       LIMIT $${params.length - 1} OFFSET $${params.length}`,
+       CROSS JOIN LATERAL (SELECT ${blockedGratisCostSql("p")} AS unknown OFFSET 0) gratis
+       ORDER BY ${sort} ${direction} NULLS LAST,p.barcode`,
       params,
     );
     return {

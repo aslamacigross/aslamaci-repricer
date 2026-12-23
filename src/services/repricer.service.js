@@ -127,6 +127,14 @@ class RepricerService {
         }
       }
     }
+    const stats =
+      products.length > 1 && this.actions.todayStatsForBarcodes
+        ? await this.actions.todayStatsForBarcodes(
+            products.map((p) => p.barcode),
+            normalizedMarketplace,
+            queryable,
+          )
+        : null;
     const results = [];
     for (let product of products) {
       let cashError;
@@ -158,11 +166,13 @@ class RepricerService {
           parseBoolean(product.unlimited_increase),
       };
       let proposal = proposePrice(product, settings);
-      const today = await this.actions.todayStats(
-        product.barcode,
-        normalizedMarketplace,
-        queryable,
-      );
+      const today = stats
+        ? stats.get(product.barcode)
+        : await this.actions.todayStats(
+            product.barcode,
+            normalizedMarketplace,
+            queryable,
+          );
       let safety = safetyCheck({
         product,
         settings,

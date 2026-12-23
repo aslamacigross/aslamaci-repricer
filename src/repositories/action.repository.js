@@ -760,6 +760,37 @@ class ActionRepository {
     ).rows[0];
   }
 
+  // Count by database day. The automatic decrease baseline uses Istanbul send day instead.
+  async todayStatsForBarcodes(
+    barcodes,
+    marketplace = "TRENDYOL",
+    client = this.db,
+  ) {
+    if (!barcodes.length) return new Map();
+    const { rows } = await client.query(
+      `WITH requested AS (SELECT DISTINCT unnest($1::text[]) barcode),
+      daily AS (
+        SELECT barcode,count(*)::int action_count,
+          sum(abs(coalesce(applied_price,proposed_price)-old_price)) total_change,
+          (array_agg(old_price ORDER BY created_at,id))[1] day_start_price
+        FROM repricer_actions
+        WHERE marketplace=$2 AND barcode=ANY($1::text[]) AND created_at>=CURRENT_DATE
+          AND status IN ('SENT','SUCCESS','AWAITING_RESULT') GROUP BY barcode
+      ), automatic AS (
+        SELECT DISTINCT ON (barcode) barcode,old_price automatic_day_start_price
+        FROM repricer_actions WHERE marketplace=$2 AND barcode=ANY($1::text[])
+          AND source IN ('AUTO','JOB') AND status IN ('SENT','SUCCESS','AWAITING_RESULT','REVERTED')
+          AND sent_at >= DATE_TRUNC('day',NOW() AT TIME ZONE 'Europe/Istanbul') AT TIME ZONE 'Europe/Istanbul'
+        ORDER BY barcode,sent_at,id
+      )
+      SELECT requested.barcode,coalesce(action_count,0) action_count,
+          coalesce(total_change,0) total_change, day_start_price,automatic_day_start_price
+      FROM requested LEFT JOIN daily USING(barcode) LEFT JOIN automatic USING(barcode)`,
+      [barcodes, marketplace],
+    );
+    return new Map(rows.map(({ barcode, ...stats }) => [barcode, stats]));
+  }
+
   async todayStats(barcode, marketplace = "TRENDYOL", client = this.db) {
     if (marketplace && typeof marketplace.query === "function") {
       client = marketplace;
@@ -773,7 +804,7 @@ class ActionRepository {
            WHERE first_action.marketplace=$2 AND first_action.barcode=$1
              AND first_action.created_at>=CURRENT_DATE
              AND first_action.status IN('SENT','SUCCESS','AWAITING_RESULT')
-           ORDER BY first_action.created_at LIMIT 1) day_start_price,
+           ORDER BY first_action.created_at,first_action.id LIMIT 1) day_start_price,
           (SELECT first_auto.old_price FROM repricer_actions first_auto
            WHERE first_auto.marketplace=$2 AND first_auto.barcode=$1
              AND first_auto.source IN('AUTO','JOB')
