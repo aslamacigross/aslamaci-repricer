@@ -254,7 +254,7 @@ test(
     const [seller] = await service().collect([scope]);
     assert.equal(seller.coverage.campaign.financing, "SELLER");
     assert.deepEqual(seller.comparison, {
-      contribution: -54.32,
+      contribution: -39.43,
       minimum: null,
       minimumShipping: null,
     });
@@ -262,7 +262,7 @@ test(
     profile.sellerFundedDiscount = 23;
     const [shared] = await service().collect([scope]);
     assert.equal(shared.coverage.campaign.financing, "SHARED");
-    assert.equal(shared.comparison.contribution, -4.32);
+    assert.equal(shared.comparison.contribution, 0.37);
     assert.equal(shared.currentPrice.sellerRevenue, 706.99);
     assert.equal(shared.state, "UNKNOWN");
     assert.equal(shared.pricingAuthorized, false);

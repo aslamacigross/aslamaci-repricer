@@ -2,6 +2,7 @@ const { currentComparison } = require("./hb-current-comparison");
 const { createHash } = require("node:crypto");
 const {
   cashSnapshot,
+  commissionCash,
   cashContribution,
   cashFloorScenario,
 } = require("./hepsiburada-commission-cash");
@@ -375,7 +376,7 @@ function economicProfile({
       error.code,
     );
   }
-  let snapshot, minimum, contribution;
+  let snapshot, minimum, contribution, currentCommission;
   const money = cost &&
     expenseValid && {
       productCost: cost.cost,
@@ -419,9 +420,19 @@ function economicProfile({
     Number(product.settings?.minimum_profit_tl ?? 0),
   );
   if (!blockers.length) {
+    const original = snapshot.evidence.commission;
+    // The authenticated observation is pre-discount. Seller funding changes
+    // both revenue and taxable base, but never the immutable listing snapshot.
+    const base =
+      minor(campaign.buyerRevenue) + minor(campaign.hbFundedDiscount);
+    currentCommission = commissionCash({
+      ...original,
+      commissionBase: Number(base) / 100,
+      skuRate: original.originalSkuRate,
+    });
     contribution = cashContribution({
       ...money,
-      commission: snapshot.evidence.commission,
+      commission: currentCommission,
       buyerRevenue: campaign.buyerRevenue,
       hbFundedDiscount: campaign.hbFundedDiscount,
     });
@@ -527,7 +538,7 @@ function economicProfile({
             listing: listingPrice,
             campaign,
             costs: money,
-            commission: snapshot.evidence.commission,
+            commission: currentCommission,
             expiresAt: comparisonExpiry,
             now,
           }),
