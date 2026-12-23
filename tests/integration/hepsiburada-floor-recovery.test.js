@@ -340,7 +340,9 @@ for (const [label, change, code] of [
   [
     "daily limit",
     (f) => {
-      f.settings.daily_action_limit = 0;
+      f.settings.daily_action_limit = 1;
+      const input = f.input;
+      f.input = () => ({ ...input(), today: { actionCount: 1 } });
     },
     "HB_FLOOR_OTHER_BLOCKER",
   ],

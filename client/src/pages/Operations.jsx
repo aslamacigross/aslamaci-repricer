@@ -1895,17 +1895,20 @@ function Settings({ notify, setDryRun, marketplace }) {
             ["default_target_profit", "Varsayılan minimum kâr"],
             ["default_price_cut_tl", "Varsayılan fiyat kırma"],
             ["default_max_increase_tl", "Varsayılan maksimum artış"],
-            ["global_max_price_change_pct", "Maksimum değişim %"],
+            [
+              "global_max_price_change_pct",
+              "Varsayılan tek işlem % (0 sınırsız, ürün öncelikli)",
+            ],
             [
               "global_max_daily_decrease_pct",
               "Otomatik günlük düşüş % (0: kapalı)",
             ],
             [serviceFeeKey, `${marketplaceLabel} hizmet bedeli`],
             ["buybox_max_age_minutes", "Buybox veri yaşı (dk)"],
-            ["product_sync_cron_minutes", "Ürün sync sıklığı (dk)"],
-            ["buybox_sync_cron_minutes", "Buybox sync sıklığı (dk)"],
+            ["product_sync_cron_minutes", "Trendyol ürün eşitleme (dk)"],
+            ["buybox_sync_cron_minutes", "Trendyol Buybox eşitleme (dk)"],
             ["cost_calculation_cron_minutes", "Maliyet hesabı sıklığı (dk)"],
-            ["repricer_cron_minutes", "Repricer sıklığı (dk)"],
+            ["repricer_cron_minutes", "Trendyol otomatik değerlendirme (dk)"],
             ["log_retention_days", "Log saklama (gün)"],
           ].map(([key, label]) => (
             <Field key={key} label={label}>
@@ -1919,8 +1922,10 @@ function Settings({ notify, setDryRun, marketplace }) {
                   setForm({
                     ...form,
                     [key]:
-                      key === "global_max_daily_decrease_pct" &&
-                      e.target.value === ""
+                      [
+                        "global_max_price_change_pct",
+                        "global_max_daily_decrease_pct",
+                      ].includes(key) && e.target.value === ""
                         ? ""
                         : Number(e.target.value),
                   })

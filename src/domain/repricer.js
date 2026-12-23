@@ -74,7 +74,8 @@ function effectiveIncreaseLimit(settings) {
   if (parseBoolean(settings.unlimited_increase)) return Infinity;
   const configured = Math.max(parseNumber(settings.max_increase_tl, 10), 0);
   const learned = parseNumber(settings.learned_max_increase_tl);
-  return learned > 0 ? Math.min(configured, learned) : configured;
+  const ceiling = configured === 0 ? Infinity : configured;
+  return learned > 0 ? Math.min(ceiling, learned) : ceiling;
 }
 
 function applyStepLimits(current, target, settings) {
@@ -86,7 +87,10 @@ function applyStepLimits(current, target, settings) {
     ),
     0,
   );
-  if (singlePct <= 0) return target;
+  if (singlePct <= 0)
+    return target > current
+      ? Math.min(target, current + effectiveIncreaseLimit(settings))
+      : target;
   const lower = current * (1 - singlePct / 100);
   const upper = current * (1 + singlePct / 100);
   if (target < current) return Math.max(target, lower);
@@ -345,7 +349,10 @@ function safetyCheck(context) {
     failures.push("COMMISSION_MISSING");
   if (minimum <= 0) failures.push("MIN_PRICE_MISSING");
   if (proposed < minimum && !recovery) failures.push("BELOW_MIN_PRICE");
-  if (current <= 0) failures.push("CURRENT_PRICE_INVALID");
+  if (current <= 0 || !Number.isFinite(current))
+    failures.push("CURRENT_PRICE_INVALID");
+  if (!(proposed > 0 && Number.isFinite(proposed)))
+    failures.push("TARGET_PRICE_INVALID");
   if (parseNumber(product.buybox_price) <= 0 || !parseNumber(product.rank))
     failures.push("BUYBOX_MISSING");
   if (buyboxAgeMs > parseNumber(global.buyboxMaxAgeMinutes, 20) * 60000)
@@ -362,10 +369,13 @@ function safetyCheck(context) {
     proposed + 1e-8 < automaticDayStart * (1 - maxDailyDecreasePct / 100)
   )
     failures.push("DAILY_CHANGE_LIMIT");
+  const dailyCap = parseNumber(settings.daily_action_limit, 3);
+  if (!Number.isInteger(dailyCap) || dailyCap < 0)
+    failures.push("INVALID_DAILY_LIMIT");
   if (
     !automaticRecovery &&
-    parseNumber(today.actionCount) >=
-      parseNumber(settings.daily_action_limit, 3)
+    dailyCap > 0 &&
+    parseNumber(today.actionCount) >= dailyCap
   )
     failures.push("DAILY_ACTION_LIMIT");
   if (parseBoolean(settings.blacklisted)) failures.push("BLACKLISTED");

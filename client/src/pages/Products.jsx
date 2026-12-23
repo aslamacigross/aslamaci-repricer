@@ -80,7 +80,10 @@ const columns = [
   {
     key: "calculated_product_cost",
     label: "Ürün maliyeti",
-    render: (r) => r.calculated_product_cost == null ? "Bilinmiyor" : money(r.calculated_product_cost),
+    render: (r) =>
+      r.calculated_product_cost == null
+        ? "Bilinmiyor"
+        : money(r.calculated_product_cost),
   },
   {
     key: "calculated_shipping_cost",
@@ -788,18 +791,28 @@ function BulkSettingsDrawer({
           </Field>
           {[
             ["price_cut_tl", "Fiyat kırma TL"],
-            ["max_increase_tl", "Maksimum artış TL"],
-            ["max_single_change_pct", "Tek işlem değişim limiti %"],
-            ["max_daily_change_pct", "Maks. günlük değişim %"],
+            ["max_increase_tl", "Artış tavanı TL (0 sınırsız)"],
+            ["max_single_change_pct", "Tek işlem limiti % (0 sınırsız)"],
+
             ["minimum_profit_tl", "Minimum kâr TL"],
-            ["min_change_interval_minutes", "Bekleme süresi (dk)"],
-            ["daily_action_limit", "Günlük aksiyon limiti"],
-            ["buybox_max_age_minutes", "Buybox veri yaşı (dk)"],
+            [
+              "min_change_interval_minutes",
+              "Fiyat değişiminden sonra bekleme (dk, 0 kapalı)",
+            ],
+            ["daily_action_limit", "Günlük aksiyon adedi (0 sınırsız)"],
           ].map(([key, label]) => (
             <Field key={key} label={label}>
               <input
                 type="number"
-                step="0.01"
+                step={
+                  [
+                    "daily_action_limit",
+                    "min_change_interval_minutes",
+                  ].includes(key)
+                    ? "1"
+                    : "0.01"
+                }
+                min="0"
                 value={form[key]}
                 placeholder="Değiştirme"
                 onChange={(event) => update(key, event.target.value)}
@@ -976,7 +989,12 @@ export function CostBreakdown({ data, marketplace, notify, onChanged }) {
       )}
       <div className="breakdown-list">
         {[
-          ["Ürün maliyeti", p.calculated_product_cost == null ? "Bilinmiyor" : money(p.calculated_product_cost)],
+          [
+            "Ürün maliyeti",
+            p.calculated_product_cost == null
+              ? "Bilinmiyor"
+              : money(p.calculated_product_cost),
+          ],
           ["Kargo (KDV dahil)", money(p.calculated_shipping_cost)],
           [
             "Ambalaj",
@@ -1019,7 +1037,7 @@ export function CostBreakdown({ data, marketplace, notify, onChanged }) {
     </div>
   );
 }
-function SettingsForm({
+export function SettingsForm({
   detail,
   setDetail,
   save,
@@ -1027,6 +1045,32 @@ function SettingsForm({
   notify,
   marketplace,
 }) {
+  const [timing, setTiming] = useState(null);
+  useEffect(() => {
+    let active = true;
+    setTiming(null);
+    Promise.all([get("/api/jobs"), get("/api/repricer/settings")])
+      .then(([jobs, policy]) => {
+        const hb = marketplace === "HEPSIBURADA";
+        const find = (name) => jobs.items.find((x) => x.name === name);
+        if (active)
+          setTiming({
+            marketplace,
+            job: find(
+              hb ? "run-auto-hepsiburada-repricer" : "run-auto-repricer",
+            ),
+            bb: find(hb ? "sync-hepsiburada-buybox" : "sync-buybox"),
+            own: find(hb ? "sync-hepsiburada-products" : "sync-products"),
+            policy: policy.data,
+          });
+      })
+      .catch(() => {
+        if (active) setTiming({ marketplace });
+      });
+    return () => {
+      active = false;
+    };
+  }, [marketplace]);
   const [manualPrice, setManualPrice] = useState(detail.my_price);
   const s = detail.settings || {
     strategy: "Manuel",
@@ -1047,6 +1091,18 @@ function SettingsForm({
     blacklisted: false,
     learning_enabled: true,
   };
+  const interval = (job) =>
+    !job
+      ? "bilinmiyor"
+      : !job.enabled
+        ? "kapalı"
+        : job.schedule_type === "INTERVAL" && job.schedule_minutes > 0
+          ? job.schedule_minutes + " dk"
+          : "aralık tanımlı değil";
+  const invalid = [s.min_change_interval_minutes, s.daily_action_limit].some(
+    (n) => n != null && (!Number.isInteger(Number(n)) || Number(n) < 0),
+  );
+  const policy = timing?.marketplace === marketplace ? timing.policy : null;
   const update = (key, value) =>
     setDetail({ ...detail, settings: { ...s, [key]: value } });
   async function manual() {
@@ -1062,6 +1118,55 @@ function SettingsForm({
   }
   return (
     <div className="form-grid">
+      <section style={{ gridColumn: "1 / -1" }} aria-label="Etkin zamanlama">
+        <strong>
+          {marketplace === "HEPSIBURADA" ? "Hepsiburada" : "Trendyol"} ·
+          otomatik değerlendirme
+        </strong>
+        {policy ? (
+          <>
+            <p>
+              Repricer {interval(timing.job)} · Buybox {interval(timing.bb)} ·
+              ürün fiyatı eşitleme {interval(timing.own)}. İş süresi ve kuyruk
+              gecikme yaratabilir.
+            </p>
+            <p>
+              {s.mode === "AUTOMATIC" &&
+              s.auto_update &&
+              policy.repricerEnabled &&
+              !policy.dryRun
+                ? "Otomatik değerlendirme seçili. Gate, güncel veri ve açık işlem kontrolleri geçerli."
+                : "Ürün veya genel ayarlar otomatik gönderime kapalı."}{" "}
+              Buybox geçerliliği {policy.buyboxMaxAgeMinutes} dk. Günlük
+              otomatik düşüş{" "}
+              {policy.maxDailyDecreasePct > 0
+                ? "%" + policy.maxDailyDecreasePct
+                : "sınırsız"}
+              .
+            </p>
+            <p>
+              Tek işlem oranı %{s.max_single_change_pct ?? policy.maxChangePct}{" "}
+              ({s.max_single_change_pct == null ? "genel" : "ürün"}).{" "}
+              {policy.unlimitedIncrease || s.unlimited_increase
+                ? "Artış serbest ayarı etkin. TL tavanı uygulanmaz, kâr yoklaması adımlı kalır."
+                : "Artışta ürün tavanı ve öğrenilmiş adım dikkate alınır."}
+            </p>
+          </>
+        ) : (
+          <p>Etkin iş aralığı doğrulanamadı.</p>
+        )}
+        <p>
+          Bekleme son fiyat değişiminden başlar. Sorgulama sıklığını
+          değiştirmez. Boş bırakılırsa bekleme 30 dk ve günlük adet 3 olur.
+          Otomatik geri dönüş bu iki denetimden muaftır. Minimum fiyat ve kâr
+          kontrolleri sürer.
+        </p>
+        {invalid && (
+          <p role="alert">
+            Bekleme ve adet için negatif olmayan tam sayı girin.
+          </p>
+        )}
+      </section>
       <Field label="Çalışma modu">
         <select
           value={s.mode || "MANUAL"}
@@ -1093,9 +1198,9 @@ function SettingsForm({
       </Field>
       {[
         ["price_cut_tl", "Fiyat kırma TL"],
-        ["max_increase_tl", "Maksimum artış TL"],
-        ["max_single_change_pct", "Tek işlem değişim limiti %"],
-        ["max_daily_change_pct", "Maks. günlük değişim %"],
+        ["max_increase_tl", "Artış tavanı TL (0 sınırsız)"],
+        ["max_single_change_pct", "Tek işlem limiti % (0 sınırsız)"],
+
         ["minimum_profit_tl", "Minimum kâr TL"],
         ["minimum_profit_pct", "Minimum kâr %"],
         ["minimum_margin_pct", "Minimum marj %"],
@@ -1103,14 +1208,23 @@ function SettingsForm({
         ["maximum_price", "Maksimum fiyat"],
         ["min_undercut_tl", "Minimum fiyat kırma TL"],
         ["max_undercut_tl", "Maksimum fiyat kırma TL"],
-        ["min_change_interval_minutes", "Bekleme süresi (dk)"],
-        ["daily_action_limit", "Günlük aksiyon limiti"],
-        ["buybox_max_age_minutes", "Buybox veri yaşı (dk)"],
+        [
+          "min_change_interval_minutes",
+          "Fiyat değişiminden sonra bekleme (dk, 0 kapalı)",
+        ],
+        ["daily_action_limit", "Günlük aksiyon adedi (0 sınırsız)"],
       ].map(([key, label]) => (
         <Field key={key} label={label}>
           <input
             type="number"
-            step="0.01"
+            step={
+              ["daily_action_limit", "min_change_interval_minutes"].includes(
+                key,
+              )
+                ? "1"
+                : "0.01"
+            }
+            min="0"
             value={s[key] ?? ""}
             onChange={(e) =>
               update(key, e.target.value === "" ? null : Number(e.target.value))
@@ -1166,7 +1280,7 @@ function SettingsForm({
         </Button>
       </div>
       <div className="form-actions">
-        <Button icon={Save} onClick={save} disabled={saving}>
+        <Button icon={Save} onClick={save} disabled={saving || invalid}>
           {saving ? "Kaydediliyor" : "Ayarları kaydet"}
         </Button>
       </div>

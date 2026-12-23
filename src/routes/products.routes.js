@@ -35,6 +35,26 @@ function validateSettings(input = {}) {
     throw new AppError("Geçersiz repricer stratejisi", 400, "VALIDATION_ERROR");
   if (input.mode !== undefined && !modes.has(input.mode))
     throw new AppError("Geçersiz çalışma modu", 400, "VALIDATION_ERROR");
+  for (const field of [
+    "daily_action_limit",
+    "min_change_interval_minutes",
+    "max_single_change_pct",
+    "max_increase_tl",
+  ]) {
+    const v = input[field];
+    if (v == null) continue;
+    if (
+      !["string", "number"].includes(typeof v) ||
+      !String(v).trim() ||
+      (["daily_action_limit", "min_change_interval_minutes"].includes(field) &&
+        (!Number.isInteger(Number(v)) || Number(v) > 2147483647))
+    )
+      throw new AppError(
+        "Süre ve adet alanları negatif olmayan tam sayı, limitler geçerli sayı olmalı",
+        400,
+        "VALIDATION_ERROR",
+      );
+  }
   for (const field of numericSettings) {
     if (input[field] == null || input[field] === "") continue;
     if (!Number.isFinite(Number(input[field])) || Number(input[field]) < 0)
