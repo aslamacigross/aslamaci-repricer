@@ -112,7 +112,7 @@ class CostEngineService {
       ), calculated AS (
         SELECT p.marketplace,p.barcode,COALESCE(mt.product_cost,0) product_cost,
           COALESCE(p.manual_desi_override,CEIL(COALESCE(mt.total_desi,0))) total_desi,
-          COALESCE(sb.cost_inc_vat,sc.cost_inc_vat,0) shipping_cost,
+          COALESCE(sc.cost_inc_vat,0) shipping_cost,
           COALESCE(pr.packaging_cost,0) packaging_cost,
           pr.id packaging_rule_id,pr.profile_name packaging_profile_name,
           pr.rule_scope packaging_rule_source,
@@ -122,15 +122,10 @@ class CostEngineService {
           ${blockedGratisCostSql("p")} supplier_cost_unknown
         FROM products p LEFT JOIN mapping_totals mt ON mt.marketplace=p.marketplace AND mt.barcode=p.barcode
         LEFT JOIN LATERAL(
-          SELECT * FROM shipping_barems x WHERE x.marketplace=p.marketplace
-            AND x.carrier=$1 AND p.my_price BETWEEN x.min_basket AND x.max_basket
-          ORDER BY x.min_basket DESC LIMIT 1
-        ) sb ON TRUE
-        LEFT JOIN LATERAL(
           SELECT * FROM shipping_costs x
           WHERE x.marketplace=p.marketplace AND x.carrier=$1
             AND x.desi_kg=COALESCE(p.manual_desi_override,CEIL(COALESCE(mt.total_desi,0))) LIMIT 1
-        ) sc ON sb.id IS NULL
+        ) sc ON TRUE
         LEFT JOIN LATERAL(
           SELECT * FROM packaging_rules x WHERE(
               x.marketplace=p.marketplace OR

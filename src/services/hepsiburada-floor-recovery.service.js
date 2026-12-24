@@ -141,14 +141,8 @@ class HepsiburadaFloorRecoveryService {
         [carrier, products.map((p) => p.desi)],
       )
     ).rows;
-    const barems = (
-      await queryable.query(
-        `SELECT * FROM shipping_barems WHERE marketplace='HEPSIBURADA'
-      AND carrier=$1 ORDER BY min_basket LIMIT 201`,
-        [carrier],
-      )
-    ).rows;
-    requireFloor(barems.length <= 200, "HB_FLOOR_BATCH_LIMIT");
+    const barems = [];
+
     const expenses = (
       await queryable.query(
         `SELECT p.barcode,

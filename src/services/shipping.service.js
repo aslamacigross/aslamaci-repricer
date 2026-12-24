@@ -13,19 +13,11 @@ class ShippingService {
     const data = await this.costs.shipping(marketplace);
     const salePrice = Number(sale_price);
     const dimensionalWeight = Number(desi);
-    const selectedBarem = data.barems.find(
-      (item) =>
-        item.carrier === carrier &&
-        salePrice >= Number(item.min_basket) &&
-        salePrice <= Number(item.max_basket),
-    );
     const roundedDesi = Math.ceil(dimensionalWeight);
-    const selectedRate = selectedBarem
-      ? null
-      : data.rates.find(
-          (item) =>
-            item.carrier === carrier && Number(item.desi_kg) === roundedDesi,
-        );
+    const selectedRate = data.rates.find(
+      (item) =>
+        item.carrier === carrier && Number(item.desi_kg) === roundedDesi,
+    );
     const selectedPackaging = data.packaging.find(
       (item) =>
         (!item.rule_scope || item.rule_scope === "DESI") &&
@@ -35,7 +27,7 @@ class ShippingService {
     const shippingCost = selectShippingCost({
       salePrice,
       desi: dimensionalWeight,
-      barems: data.barems,
+
       costs: data.rates,
       carrier,
     });
@@ -44,7 +36,7 @@ class ShippingService {
       data.packaging,
     );
     const warnings = [];
-    if (!selectedBarem && !selectedRate) warnings.push("SHIPPING_RATE_MISSING");
+    if (!selectedRate) warnings.push("SHIPPING_RATE_MISSING");
     if (!selectedPackaging) warnings.push("PACKAGING_RULE_MISSING");
     return {
       salePrice,
@@ -52,14 +44,14 @@ class ShippingService {
       roundedDesi,
       carrier,
       marketplace,
-      shippingSource: selectedBarem ? "BAREM" : selectedRate ? "DESI" : "NONE",
+      shippingSource: selectedRate ? "DESI" : "NONE",
       shippingCost,
       packagingCost,
       totalFulfillmentCost: integerToDecimal(
         decimalToInteger(shippingCost, 2) + decimalToInteger(packagingCost, 2),
         2,
       ),
-      selectedBarem: selectedBarem || null,
+      selectedBarem: null,
       selectedRate: selectedRate || null,
       selectedPackaging: selectedPackaging || null,
       warnings,

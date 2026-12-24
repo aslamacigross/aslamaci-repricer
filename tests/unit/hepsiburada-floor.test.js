@@ -90,7 +90,7 @@ for (const current of [399.98, 399.99, 400])
     assert.ok(r.price > current);
     assert.equal(r.shippingCost, 112.8);
   });
-test("discontinuous cheaper upper tariff chooses boundary, never an oscillating fixed point", () => {
+test("sale price cannot switch the desi rate", () => {
   const c = context({
     minimum: 1,
     current: 250,
@@ -111,14 +111,12 @@ test("discontinuous cheaper upper tariff chooses boundary, never an oscillating 
     ],
     rates: [{ carrier: "hepsiJET", desi_kg: 3, cost_inc_vat: 10 }],
   });
-  assert.deepEqual(solveHepsiburadaFloor(c), { price: 400, shippingCost: 10 });
+  assert.deepEqual(solveHepsiburadaFloor(c), { price: 350, shippingCost: 10 });
 });
-test("overlapping contradictory barems block instead of choosing one", () => {
+test("inactive basket subsidies cannot invalidate a normal tariff", () => {
   const c = context();
   c.barems[1].min_basket = 199;
-  assert.throws(() => solveHepsiburadaFloor(c), {
-    code: "HB_FLOOR_TARIFF_AMBIGUOUS",
-  });
+  assert.deepEqual(solveHepsiburadaFloor(c), solveHepsiburadaFloor(context()));
 });
 test("no tariff for any safe interval blocks", () => {
   assert.throws(() => solveHepsiburadaFloor(context({ rates: [] })), {
