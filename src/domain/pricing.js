@@ -29,6 +29,7 @@ function flatMinimum(input) {
     cents(input.shippingCost) +
     cents(input.packagingCost) +
     cents(input.serviceFee) +
+    cents(input.otherVerifiedCosts || 0) +
     cents(input.targetProfit);
   const denominator = PERCENT_SCALE - commissionRate;
   if (commissionRate <= 0n || denominator <= 0n || base <= 0n) return 0;
@@ -65,7 +66,7 @@ function calculateMinimumPrice(input) {
     const flat = flatMinimum({ ...input, shippingCost });
     if (!flat) continue;
     const limit = Math.min(upper, end);
-    let candidate = Math.max(start, lower, flat);
+    let candidate = Math.max(start, Math.ceil(lower * 100 - 1e-8) / 100, flat);
     // HB rounds net and VAT separately, so verify even a user-supplied lower bound.
     if (candidate > limit) continue;
     while (candidate <= limit) {
@@ -75,8 +76,7 @@ function calculateMinimumPrice(input) {
         shippingCost,
       });
       if (cents(profit) >= cents(input.targetProfit)) return candidate;
-      if (!netHB(input) || candidate > Math.max(start, lower, flat) + 0.02)
-        break;
+      if (!netHB(input)) break;
       candidate = money(cents(candidate) + 1n);
     }
   }

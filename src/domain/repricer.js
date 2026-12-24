@@ -269,7 +269,7 @@ function proposePrice(product, settings = {}) {
     proposed = Math.max(proposed, minimum || 0);
   proposed = roundMoney(Math.min(proposed, maximum));
 
-  if (gap !== null && proposed < current) {
+  if (gap === 0 || (gap !== null && proposed < current)) {
     proposed = current;
     blockerCode = "NO_SAFE_PRICE";
   }
@@ -347,7 +347,8 @@ function safetyCheck(context) {
       failures.push("NO_SAFE_PRICE");
     for (const code of economic.failures) failures.push(code);
     const saved = context.lockedAction?.safety_checks?.economicFingerprint;
-    if (saved && saved !== economic.fingerprint) failures.push("STALE_PREVIEW");
+    if (context.lockedAction && saved !== economic.fingerprint)
+      failures.push("STALE_PREVIEW");
   }
   const productMaxSingle = parseNumber(
     settings.max_single_change_pct,

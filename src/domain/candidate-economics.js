@@ -96,20 +96,21 @@ function gapFloor(p, s, minimum) {
     p.hb_cash_commission ||
     !(
       minimum > 0 &&
-      p.my_price >= minimum &&
+      p.my_price > 0 &&
       p.data_complete &&
       p.standard_shipping > 0
     )
   )
     return null;
-  const x = inputs(p, s, p.my_price);
+  const start = Math.max(minimum, +p.my_price);
+  const x = inputs(p, s, start);
   if (calculateNetProfit(x) >= x.targetProfit) return null;
   const floor = calculateMinimumPrice({
     ...x,
     shippingCost: +p.standard_shipping,
     carrier: p.tariff_carrier,
     desi: p.desi,
-    lowerPrice: +p.my_price,
+    lowerPrice: start,
     upperPrice: s.maximum_price > 0 ? +s.maximum_price : Infinity,
   });
   return floor > +p.my_price ? floor : 0;

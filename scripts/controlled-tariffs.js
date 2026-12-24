@@ -53,6 +53,18 @@ async function transition(client, manifest, direction, actor) {
   const { before, after, oldHash, newHash } = manifest;
   assert.equal(digest(before), oldHash);
   assert.equal(digest(after), newHash);
+  const rebuilt = plan(
+    before.map(([marketplace, carrier, desi_kg, n, g, vat_rate]) => ({
+      marketplace,
+      carrier,
+      desi_kg,
+      cost_ex_vat: n / 100,
+      cost_inc_vat: g / 100,
+      vat_rate,
+    })),
+  );
+  assert.equal(rebuilt.oldHash, oldHash);
+  assert.equal(rebuilt.newHash, newHash);
   const reverse = direction === "rollback";
   const expected = reverse ? newHash : oldHash,
     target = reverse ? oldHash : newHash;

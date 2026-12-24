@@ -358,6 +358,8 @@ class HepsiburadaFloorRecoveryService {
         };
       }
     }
+    // This preliminary proposal is superseded by the verified cost floor below.
+    // Keep all send checks on that final candidate, including tariff and profit.
     const baseline = safetyCheck({
       product,
       settings,
@@ -366,6 +368,9 @@ class HepsiburadaFloorRecoveryService {
       today,
     });
     if (!this.eligible(product, settings)) return null;
+    const precheck = baseline.failures.filter(
+      (c) => c !== "MIN_PROFIT_TL_VIOLATION",
+    );
     const blocked = (code) => ({
       proposal,
       safety: {
@@ -383,15 +388,16 @@ class HepsiburadaFloorRecoveryService {
             action.safety_checks?.hbFloorRecovery?.version === VERSION),
         "HB_FLOOR_ACTION_UNVERIFIED",
       );
+      if (action && Number(action.proposed_price) < Number(product.min_price))
+        return blocked("STALE_PREVIEW");
       const pilotProof = this.pilot.proof(product, { floor: true });
       if (action) this.pilot.assertAction(action, product);
       const buyboxException = product.rank == null;
       requireFloor(
         Number(product.buybox_price) > 0 &&
           (buyboxException
-            ? baseline.failures.length === 1 &&
-              baseline.failures[0] === "BUYBOX_MISSING"
-            : baseline.safe),
+            ? precheck.length === 1 && precheck[0] === "BUYBOX_MISSING"
+            : precheck.length === 0),
         "HB_FLOOR_OTHER_BLOCKER",
       );
       batch = batch || (await this.loadBatch([product], queryable, action?.id));

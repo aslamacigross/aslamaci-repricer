@@ -1,3 +1,4 @@
+const { inspectTarget } = require("../domain/candidate-economics");
 const { shippingAt } = require("../domain/shipping-policy");
 const {
   staleUnsentOwnPrice,
@@ -38,6 +39,40 @@ class ActionService {
     });
   }
 
+  async assertApprovalEconomy(
+    action,
+    client,
+    price = action.proposed_price,
+    edit = false,
+  ) {
+    if (
+      !edit &&
+      (action.safety_checks?.hbCash || action.safety_checks?.hbFloorRecovery)
+    )
+      return;
+    const p = await this.products.get(
+      action.barcode,
+      action.marketplace,
+      client,
+    );
+    if (!p) throw new AppError("Ürün bulunamadı", 404, "PRODUCT_NOT_FOUND");
+    const evidence = inspectTarget(p, p.settings || {}, price);
+    if (
+      evidence &&
+      (!p.data_complete ||
+        +p.my_price !== +action.old_price ||
+        evidence.failures.length ||
+        (!edit &&
+          action.safety_checks?.economicFingerprint !== evidence.fingerprint))
+    )
+      throw new AppError(
+        "Teklifin güncel maliyet ve katkı kontrolü başarısız. Yeni önizleme gerekli",
+        409,
+        "STALE_PREVIEW",
+        evidence.failures,
+      );
+    return { product: p, evidence };
+  }
   async assertPilotApproval(action, client) {
     if (action.marketplace === "HEPSIBURADA" && this.repricer?.hbCashEconomy) {
       const current = await this.products.get(
@@ -99,7 +134,12 @@ class ActionService {
         "INVALID_ACTION_STATE",
       );
     await this.assertPilotApproval(action);
-    if (action.safety_checks?.hbPilot || action.safety_checks?.hbCash) {
+    if (
+      action.safety_checks?.hbPilot ||
+      action.safety_checks?.hbCash ||
+      action.safety_checks?.economicFingerprint ||
+      ["TRENDYOL", "HEPSIBURADA"].includes(action.marketplace)
+    ) {
       return this.withTransaction(async (client) => {
         const locked = (
           await client.query(
@@ -114,6 +154,7 @@ class ActionService {
             "INVALID_ACTION_STATE",
           );
         await this.assertPilotApproval(locked, client);
+        await this.assertApprovalEconomy(locked, client);
         const updated = await this.actions.updateStatus(
           id,
           "APPROVED",
@@ -181,8 +222,10 @@ class ActionService {
           409,
           "INVALID_ACTION_STATE",
         );
-      for (const action of locked)
+      for (const action of locked) {
         await this.assertPilotApproval(action, client);
+        await this.assertApprovalEconomy(action, client);
+      }
       return (
         await client.query(
           `UPDATE repricer_actions SET status='APPROVED',approved_by=$2,
@@ -224,14 +267,6 @@ class ActionService {
           409,
           "INVALID_ACTION_STATE",
         );
-      const product = (
-        await client.query(
-          `SELECT * FROM products WHERE marketplace=$1 AND barcode=$2`,
-          [action.marketplace, action.barcode],
-        )
-      ).rows[0];
-      if (!product)
-        throw new AppError("Ürün bulunamadı", 404, "PRODUCT_NOT_FOUND");
       await this.assertPilotApproval(action, client);
       if (action.safety_checks?.hbPilot || action.safety_checks?.hbCash)
         throw new AppError(
@@ -239,6 +274,12 @@ class ActionService {
           409,
           "HB_PILOT_REPREVIEW_REQUIRED",
         );
+      const { product, evidence } = await this.assertApprovalEconomy(
+        action,
+        client,
+        proposedPrice,
+        true,
+      );
       const minimumPrice = Math.max(
         Number(action.min_price || 0),
         Number(product.min_price || 0),
@@ -292,6 +333,8 @@ class ActionService {
             actor,
             JSON.stringify({
               manuallyEdited: true,
+              economicFingerprint: evidence?.fingerprint,
+              targetShipping: evidence?.shipping,
               previousProposedPrice: Number(action.proposed_price),
               editedBy: actor,
             }),
