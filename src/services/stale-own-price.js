@@ -68,6 +68,8 @@ const DISPATCH_FIELDS = [
   "min_price",
   "calculated_product_cost",
   "calculated_shipping_cost",
+  "standard_shipping",
+  "tariff_carrier",
   "calculated_net_profit",
   "commission_rate",
   "target_profit",

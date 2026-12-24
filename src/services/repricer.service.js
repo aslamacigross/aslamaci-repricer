@@ -1,3 +1,5 @@
+const { shippingAt } = require("../domain/shipping-policy");
+const { tariffSQL } = require("../domain/candidate-economics");
 const { blockedGratisCostSql } = require("../domain/gratis-purchasing");
 const { HepsiburadaPilotPolicy } = require("../domain/hepsiburada-pilot");
 const crypto = require("crypto");
@@ -70,7 +72,7 @@ class RepricerService {
     }
     return (
       await queryable.query(
-        `SELECT p.*, (p.data_complete AND NOT ${blockedGratisCostSql("p")}) AS data_complete,row_to_json(ps) AS cash_settings,
+        `SELECT p.*, ${tariffSQL}, (p.data_complete AND NOT ${blockedGratisCostSql("p")}) AS data_complete,row_to_json(ps) AS cash_settings,
       COALESCE(ps.strategy,'Manuel') strategy,
       ps.price_cut_tl,ps.max_increase_tl,ps.max_single_change_pct,ps.max_daily_change_pct,
       ps.minimum_profit_tl,
@@ -515,7 +517,7 @@ class RepricerService {
       commissionModel: product.hb_cash_commission,
       otherVerifiedCosts: product.hb_cash_other_costs,
       productCost: product.calculated_product_cost,
-      shippingCost: product.calculated_shipping_cost,
+      shippingCost: shippingAt(product, price),
       packagingCost: product.packaging_cost,
       serviceFee: product.service_fee,
     };

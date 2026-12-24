@@ -1,3 +1,4 @@
+const { tariffSQL } = require("../domain/candidate-economics");
 const { blockedGratisCostSql } = require("../domain/gratis-purchasing");
 const SORT_COLUMNS = {
   name: "NULLIF(p.product_name,'')",
@@ -202,7 +203,7 @@ class ProductRepository {
   async get(barcode, marketplace = "TRENDYOL", queryable = this.db) {
     return (
       await queryable.query(
-        `SELECT p.*, (p.data_complete AND NOT gratis.unknown) AS data_complete,
+        `SELECT p.*, ${tariffSQL}, (p.data_complete AND NOT gratis.unknown) AS data_complete,
               CASE WHEN gratis.unknown THEN 'SUPPLIER_COST_UNKNOWN' ELSE p.data_status END AS data_status,
               CASE WHEN NOT gratis.unknown THEN p.calculated_product_cost END AS calculated_product_cost,
               CASE WHEN NOT gratis.unknown THEN p.calculated_total_cost END AS calculated_total_cost,

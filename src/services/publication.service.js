@@ -126,33 +126,25 @@ class PublicationService {
       input.secondPrice,
       input.thirdPrice,
     ].map(Number);
-    let referencePrice =
-      Number(input.requestedPrice || 0) ||
-      competitors.find((value) => value > 0) ||
-      sourcePrice;
-    let shippingCost = 0;
-    let minimumPrice = 0;
-    for (let iteration = 0; iteration < 3; iteration++) {
-      shippingCost = selectShippingCost({
-        salePrice: referencePrice,
-        desi,
-        barems: context.barems,
-        costs: context.rates,
-        carrier,
-      });
-      minimumPrice = calculateMinimumPrice({
-        marketplace,
-        productCost,
-        shippingCost,
-        packagingCost,
-        serviceFee,
-        targetProfit,
-        commissionRate,
-      });
-      if (!minimumPrice || Math.abs(referencePrice - minimumPrice) < 0.01)
-        break;
-      referencePrice = minimumPrice;
-    }
+    const standard = selectShippingCost({
+      desi,
+      costs: context.rates,
+      carrier,
+    });
+    const minimumPrice =
+      standard > 0
+        ? calculateMinimumPrice({
+            marketplace,
+            carrier,
+            desi,
+            productCost,
+            shippingCost: standard,
+            packagingCost,
+            serviceFee,
+            targetProfit,
+            commissionRate,
+          })
+        : 0;
     const rankRecommendation = recommendRankPrice({
       minimumPrice,
       competitorPrices: competitors,
@@ -160,6 +152,13 @@ class PublicationService {
       fallbackPrice: Number(input.requestedPrice || 0) || sourcePrice,
     });
     const proposedPrice = rankRecommendation.proposedPrice;
+    const shippingCost = selectShippingCost({
+      salePrice: proposedPrice,
+      marketplace,
+      carrier,
+      desi,
+      costs: context.rates,
+    });
     const moneyInput = {
       marketplace,
       salePrice: proposedPrice,
@@ -301,6 +300,11 @@ class PublicationService {
     if (!context.categoryId) blockers.push("CATEGORY_MAPPING_REQUIRED");
     if (!(pricing.commissionRate > 0)) blockers.push("COMMISSION_MISSING");
     if (!(pricing.shippingCost > 0)) blockers.push("SHIPPING_TARIFF_MISSING");
+    if (
+      !(pricing.minimumPrice > 0) ||
+      pricing.expectedNetProfit < pricing.targetProfit
+    )
+      blockers.push("MIN_PROFIT_TL_VIOLATION");
     if (!context.packaging.length) blockers.push("PACKAGING_RULE_MISSING");
     if (!listingBarcode) blockers.push("LISTING_BARCODE_REQUIRED");
     if (!(Number(input.stock ?? context.sourceListing?.stock ?? 0) > 0))

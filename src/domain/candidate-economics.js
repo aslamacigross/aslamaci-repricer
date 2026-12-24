@@ -1,0 +1,117 @@
+const { createHash } = require("node:crypto");
+const { shippingAt } = require("./shipping-policy");
+const {
+  calculateNetProfit,
+  calculateMinimumPrice,
+  toMoneyMinor,
+} = require("./pricing");
+const { env } = require("../config/env");
+
+// Both the batch query and the final GET read the *standard* rate. A stored
+// amount on a cheap listing may represent a band and cannot price a new target.
+const carrierSQL = `COALESCE((SELECT NULLIF(value #>> '{}','') FROM system_settings WHERE key='default_carrier_'||lower($1::text)),
+ (SELECT NULLIF(value #>> '{}','') FROM system_settings WHERE key='default_carrier'),
+ '${String(env.defaultCarrier).replaceAll("'", "''")}')`;
+const tariffSQL = `${carrierSQL} AS tariff_carrier,
+ (SELECT sc.cost_inc_vat FROM shipping_costs sc
+  WHERE sc.marketplace=p.marketplace AND sc.carrier=${carrierSQL}
+  AND sc.desi_kg=CEIL(p.desi) AND sc.desi_kg>0) AS standard_shipping`;
+function inputs(p, s, price) {
+  return {
+    marketplace: p.marketplace,
+    salePrice: +price,
+    commissionRate: +p.commission_rate,
+    productCost: +p.calculated_product_cost,
+    shippingCost: shippingAt(p, price),
+    packagingCost: +p.packaging_cost,
+    serviceFee: +p.service_fee,
+    targetProfit: Math.max(+p.target_profit || 0, +s.minimum_profit_tl || 0),
+  };
+}
+function inspectTarget(p, s, price) {
+  if (!Object.hasOwn(p, "standard_shipping") || p.hb_cash_commission)
+    return null;
+  const x = inputs(p, s, price);
+  const failures = [];
+  if (!(
+    p.data_complete &&
+    p.desi > 0 &&
+    x.productCost > 0 &&
+    x.commissionRate > 0 &&
+    x.commissionRate * (p.marketplace === "HEPSIBURADA" ? 1.2 : 1) < 100 &&
+    x.shippingCost > 0 &&
+    p.packaging_cost != null &&
+    x.packagingCost >= 0 &&
+    p.service_fee != null &&
+    x.serviceFee >= 0 &&
+    p.target_profit != null &&
+    p.target_profit >= 0
+  ))
+    failures.push("COST_INCOMPLETE");
+  if (
+    toMoneyMinor(shippingAt(p, p.my_price)) !==
+    toMoneyMinor(p.calculated_shipping_cost)
+  )
+    failures.push("TARIFF_CHANGED");
+  if (
+    !(price > 0 && Number.isFinite(+price)) ||
+    !(p.min_price > 0) ||
+    +price < Math.max(+p.min_price, +s.minimum_price || 0)
+  )
+    failures.push("BELOW_MIN_PRICE");
+  if (+s.maximum_price > 0 && +price > +s.maximum_price)
+    failures.push("ABOVE_MAX_PRICE");
+  const profit = calculateNetProfit(x);
+  if (toMoneyMinor(profit) < toMoneyMinor(x.targetProfit))
+    failures.push("MIN_PROFIT_TL_VIOLATION");
+  const fingerprint = createHash("sha256")
+    .update(
+      JSON.stringify([
+        "T2-HB12",
+        p.marketplace,
+        p.barcode,
+        p.hb_sku,
+        p.merchant_sku,
+        p.tariff_carrier,
+        +p.standard_shipping,
+        +p.desi,
+        +p.my_price,
+        +p.min_price,
+        +p.target_profit,
+        +s.minimum_price || 0,
+        +s.maximum_price || 0,
+        +s.minimum_profit_pct || 0,
+        +s.minimum_margin_pct || 0,
+        p.recipe_id,
+        p.packaging_rule_id,
+        x,
+      ]),
+    )
+    .digest("hex");
+  return { fingerprint, failures, profit, shipping: x.shippingCost };
+}
+function gapFloor(p, s, minimum) {
+  if (
+    !Object.hasOwn(p, "standard_shipping") ||
+    p.hb_cash_commission ||
+    !(
+      minimum > 0 &&
+      p.my_price >= minimum &&
+      p.data_complete &&
+      p.standard_shipping > 0
+    )
+  )
+    return null;
+  const x = inputs(p, s, p.my_price);
+  if (calculateNetProfit(x) >= x.targetProfit) return null;
+  const floor = calculateMinimumPrice({
+    ...x,
+    shippingCost: +p.standard_shipping,
+    carrier: p.tariff_carrier,
+    desi: p.desi,
+    lowerPrice: +p.my_price,
+    upperPrice: s.maximum_price > 0 ? +s.maximum_price : Infinity,
+  });
+  return floor > +p.my_price ? floor : 0;
+}
+module.exports = { tariffSQL, inspectTarget, gapFloor };

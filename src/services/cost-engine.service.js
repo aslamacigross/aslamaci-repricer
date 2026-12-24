@@ -1,3 +1,4 @@
+const { bandSQL } = require("../domain/shipping-policy");
 const { blockedGratisCostSql } = require("../domain/gratis-purchasing");
 const { AppError } = require("../utils/errors");
 const { env } = require("../config/env");
@@ -102,7 +103,7 @@ class CostEngineService {
       `
       WITH mapping_totals AS (
         SELECT pcm.marketplace,pcm.barcode,
-          SUM(pcm.quantity*COALESCE(pcm.effective_unit_cost,ci.unit_cost)) product_cost,
+          ROUND(SUM(pcm.quantity*COALESCE(pcm.effective_unit_cost,ci.unit_cost)),2) product_cost,
           SUM(pcm.quantity*COALESCE(ci.unit_desi,0)) total_desi,
           COUNT(*) FILTER(WHERE ci.item_code IS NULL OR pcm.quantity<=0) orphan_count,
           COUNT(*) FILTER(WHERE ci.item_code IS NOT NULL AND (ci.unit_cost IS NULL OR ci.unit_cost<=0 OR COALESCE(ci.unit_desi,0)<=0)) incomplete_cost_count,
@@ -111,8 +112,10 @@ class CostEngineService {
         WHERE pcm.marketplace=$3 GROUP BY pcm.marketplace,pcm.barcode
       ), calculated AS (
         SELECT p.marketplace,p.barcode,COALESCE(mt.product_cost,0) product_cost,
-          COALESCE(p.manual_desi_override,CEIL(COALESCE(mt.total_desi,0))) total_desi,
-          COALESCE(sc.cost_inc_vat,0) shipping_cost,
+          CEIL(COALESCE(p.manual_desi_override,mt.total_desi,0)) total_desi,
+          COALESCE(sc.cost_inc_vat,0) standard_shipping,
+          CASE WHEN p.marketplace='TRENDYOL' AND sc.cost_inc_vat>0 AND sc.desi_kg BETWEEN 1 AND 10 THEN ${bandSQL(0)} END AS low_rate,
+          CASE WHEN p.marketplace='TRENDYOL' AND sc.cost_inc_vat>0 AND sc.desi_kg BETWEEN 1 AND 10 THEN ${bandSQL(1)} END AS mid_rate,
           COALESCE(pr.packaging_cost,0) packaging_cost,
           pr.id packaging_rule_id,pr.profile_name packaging_profile_name,
           pr.rule_scope packaging_rule_source,
@@ -124,7 +127,7 @@ class CostEngineService {
         LEFT JOIN LATERAL(
           SELECT * FROM shipping_costs x
           WHERE x.marketplace=p.marketplace AND x.carrier=$1
-            AND x.desi_kg=COALESCE(p.manual_desi_override,CEIL(COALESCE(mt.total_desi,0))) LIMIT 1
+            AND x.desi_kg=CEIL(COALESCE(p.manual_desi_override,mt.total_desi,0)) LIMIT 1
         ) sc ON TRUE
         LEFT JOIN LATERAL(
           SELECT * FROM packaging_rules x WHERE(
@@ -136,7 +139,7 @@ class CostEngineService {
               (x.rule_scope='PRODUCT_NAME' AND p.product_name ILIKE '%'||x.match_value||'%') OR
               (x.rule_scope='CATEGORY' AND p.category_name ILIKE '%'||x.match_value||'%') OR
               (x.rule_scope='BRAND' AND p.brand ILIKE '%'||x.match_value||'%') OR
-              (x.rule_scope='DESI' AND COALESCE(p.manual_desi_override,CEIL(COALESCE(mt.total_desi,0))) BETWEEN x.min_desi AND x.max_desi)
+              (x.rule_scope='DESI' AND CEIL(COALESCE(p.manual_desi_override,mt.total_desi,0)) BETWEEN x.min_desi AND x.max_desi)
             )
           ORDER BY CASE x.rule_scope WHEN 'BARCODE' THEN 5 WHEN 'PRODUCT_NAME' THEN 4
             WHEN 'CATEGORY' THEN 3 WHEN 'BRAND' THEN 2 ELSE 1 END DESC,
@@ -148,7 +151,8 @@ class CostEngineService {
       ), economics AS (
         SELECT c.*,p.marketplace='HEPSIBURADA' AS hb,
           ROUND(p.my_price*p.commission_rate/100,2) AS net,
-          (c.product_cost+c.shipping_cost+c.packaging_cost+COALESCE(p.service_fee,$2)+COALESCE(p.target_profit,0)) AS required,
+          COALESCE(CASE WHEN p.my_price>=0 AND p.my_price<200 THEN low_rate WHEN p.my_price>=200 AND p.my_price<350 THEN mid_rate END,standard_shipping) shipping_cost,
+          (c.product_cost+c.standard_shipping+c.packaging_cost+COALESCE(p.service_fee,$2)+COALESCE(p.target_profit,0)) AS required,
           (1-p.commission_rate*0.012) AS margin, p.commission_rate AS sku_rate
         FROM calculated c JOIN products p USING(marketplace,barcode)
       ), priced AS (
@@ -158,6 +162,15 @@ class CostEngineService {
            FROM generate_series(CEIL((required-0.01)*100/margin)/100,
                                  CEIL((required+0.01)*100/margin)/100,0.01) AS price
           ) candidates WHERE price-fee-ROUND(fee*0.20,2)>=required
+        ) WHEN NOT hb AND sku_rate>0 AND sku_rate<100 AND standard_shipping>0 AND total_desi>0 THEN (
+          SELECT MIN(candidate) FROM (
+            SELECT fee, ceiling_price, GREATEST(floor_price,
+              (FLOOR(((required-standard_shipping+fee)*100-0.5)*100/(100-sku_rate))+1)/100) AS candidate
+            FROM (VALUES (0.01,199.99,low_rate),(200,349.99,mid_rate),
+              (CASE WHEN low_rate IS NULL THEN 0.01 ELSE 350 END,NULL,standard_shipping)) windows(floor_price,ceiling_price,fee)
+            WHERE fee IS NOT NULL
+          ) trials WHERE (ceiling_price IS NULL OR candidate<=ceiling_price)
+            AND candidate-ROUND(candidate*sku_rate/100,2)>=required-standard_shipping+fee
         ) END AS cash_minimum
         FROM economics e
       )
@@ -168,19 +181,17 @@ class CostEngineService {
         packaging_profile_name=c.packaging_profile_name,
         packaging_rule_source=c.packaging_rule_source,
         calculated_total_cost=CASE WHEN NOT c.supplier_cost_unknown THEN c.product_cost+c.shipping_cost+c.packaging_cost+COALESCE(p.service_fee,$2)+COALESCE(p.target_profit,0) END,
-        calculated_min_price=CASE WHEN c.supplier_cost_unknown THEN NULL WHEN c.hb THEN c.cash_minimum WHEN p.commission_rate>0 AND p.commission_rate<100 THEN
-          ROUND((c.product_cost+c.shipping_cost+c.packaging_cost+COALESCE(p.service_fee,$2)+COALESCE(p.target_profit,0))/(1-p.commission_rate/100),2) ELSE 0 END,
-        min_price=CASE WHEN c.supplier_cost_unknown THEN NULL WHEN c.hb THEN c.cash_minimum WHEN p.commission_rate>0 AND p.commission_rate<100 THEN
-          ROUND((c.product_cost+c.shipping_cost+c.packaging_cost+COALESCE(p.service_fee,$2)+COALESCE(p.target_profit,0))/(1-p.commission_rate/100),2) ELSE 0 END,
-        calculated_net_profit=CASE WHEN c.supplier_cost_unknown THEN NULL WHEN p.commission_rate>0 THEN ROUND(p.my_price-(CASE WHEN c.hb THEN c.net+ROUND(c.net*0.20,2) ELSE p.my_price*p.commission_rate/100 END)-c.product_cost-c.shipping_cost-c.packaging_cost-COALESCE(p.service_fee,$2),2) ELSE 0 END,
-        calculated_net_margin=CASE WHEN c.supplier_cost_unknown THEN NULL WHEN p.my_price>0 AND p.commission_rate>0 THEN ROUND(((p.my_price-(CASE WHEN c.hb THEN c.net+ROUND(c.net*0.20,2) ELSE p.my_price*p.commission_rate/100 END)-c.product_cost-c.shipping_cost-c.packaging_cost-COALESCE(p.service_fee,$2))/p.my_price)*100,2) ELSE 0 END,
+        calculated_min_price=CASE WHEN c.supplier_cost_unknown THEN NULL ELSE c.cash_minimum END,
+        min_price=CASE WHEN c.supplier_cost_unknown THEN NULL ELSE c.cash_minimum END,
+        calculated_net_profit=CASE WHEN c.supplier_cost_unknown THEN NULL WHEN p.commission_rate>0 THEN ROUND(p.my_price-(CASE WHEN c.hb THEN c.net+ROUND(c.net*0.20,2) ELSE c.net END)-c.product_cost-c.shipping_cost-c.packaging_cost-COALESCE(p.service_fee,$2),2) ELSE 0 END,
+        calculated_net_margin=CASE WHEN c.supplier_cost_unknown THEN NULL WHEN p.my_price>0 AND p.commission_rate>0 THEN ROUND(((p.my_price-(CASE WHEN c.hb THEN c.net+ROUND(c.net*0.20,2) ELSE c.net END)-c.product_cost-c.shipping_cost-c.packaging_cost-COALESCE(p.service_fee,$2))/p.my_price)*100,2) ELSE 0 END,
         needs_cost_mapping=(c.mapping_count=0 OR c.product_cost<=0 OR c.orphan_count>0 OR c.incomplete_cost_count>0),
-        data_complete=(NOT c.supplier_cost_unknown AND c.product_cost>0 AND c.total_desi>0 AND c.shipping_cost>0 AND c.packaging_rule_found AND COALESCE(p.service_fee,$2)>=0 AND p.commission_rate>0 AND (NOT c.hb OR c.cash_minimum>0 AND c.cash_minimum IS NOT NULL) AND c.orphan_count=0 AND c.incomplete_cost_count=0 AND c.mapping_count>0),
+        data_complete=(NOT c.supplier_cost_unknown AND c.product_cost>0 AND c.total_desi>0 AND c.shipping_cost>0 AND c.packaging_rule_found AND COALESCE(p.service_fee,$2)>=0 AND p.commission_rate>0 AND (c.cash_minimum>0 AND c.cash_minimum IS NOT NULL) AND c.orphan_count=0 AND c.incomplete_cost_count=0 AND c.mapping_count>0),
         data_status=CASE
           WHEN c.mapping_count=0 THEN 'MAPPING_MISSING' WHEN c.orphan_count>0 THEN 'ORPHAN_MAPPING'
           WHEN c.supplier_cost_unknown THEN 'SUPPLIER_COST_UNKNOWN'
           WHEN c.incomplete_cost_count>0 THEN 'COST_ITEM_INCOMPLETE'
-          WHEN p.commission_rate IS NULL OR p.commission_rate<=0 OR (c.hb AND c.margin<=0) THEN 'COMMISSION_MISSING'
+          WHEN p.commission_rate IS NULL OR p.commission_rate<=0 OR p.commission_rate>=100 OR (c.hb AND c.margin<=0) THEN 'COMMISSION_MISSING'
           WHEN c.total_desi<=0 THEN 'DESI_MISSING' WHEN c.shipping_cost<=0 THEN 'SHIPPING_MISSING'
           WHEN NOT c.packaging_rule_found THEN 'PACKAGING_MISSING' ELSE 'COMPLETE' END,
         updated_at=NOW()

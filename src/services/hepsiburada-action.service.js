@@ -1,3 +1,4 @@
+const { shippingAt } = require("../domain/shipping-policy");
 const {
   staleUnsentOwnPrice,
   observeUnsentOwnPrice,
@@ -566,7 +567,7 @@ class HepsiburadaActionService {
         commissionModel: product.hb_cash_commission,
         otherVerifiedCosts: product.hb_cash_other_costs,
         productCost: product.calculated_product_cost,
-        shippingCost: product.calculated_shipping_cost,
+        shippingCost: shippingAt(product, proposal.proposedPrice),
         packagingCost: product.packaging_cost,
         serviceFee: product.service_fee,
       };

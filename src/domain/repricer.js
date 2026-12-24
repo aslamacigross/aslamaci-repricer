@@ -1,3 +1,5 @@
+const { inspectTarget, gapFloor } = require("./candidate-economics");
+const { shippingAt } = require("./shipping-policy");
 const { parseNumber, roundMoney, parseBoolean } = require("../utils/numbers");
 const { calculateNetProfit, calculateNetMargin } = require("./pricing");
 
@@ -118,10 +120,12 @@ function controlledIncreaseProbe(current, ceiling, settings = {}) {
 
 function proposePrice(product, settings = {}) {
   const current = parseNumber(product.my_price);
-  const minimum = Math.max(
+  const scalarMinimum = Math.max(
     parseNumber(product.min_price),
     parseNumber(settings.minimum_price),
   );
+  const gap = gapFloor(product, settings, scalarMinimum);
+  const minimum = gap || scalarMinimum;
   const maximum =
     parseNumber(settings.maximum_price, Number.MAX_SAFE_INTEGER) ||
     Number.MAX_SAFE_INTEGER;
@@ -142,7 +146,10 @@ function proposePrice(product, settings = {}) {
   let effectiveCut = cut;
   let blockerCode = null;
 
-  if (minimum > 0 && current < minimum) {
+  if (gap === 0) {
+    reason = "Geçerli üst sınır ve katkı hedefiyle güvenli fiyat bulunamadı";
+    blockerCode = "NO_SAFE_PRICE";
+  } else if (minimum > 0 && current < minimum) {
     proposed = minimum;
     reason = "Minimum fiyata güvenli toparlama";
   } else if (strategy !== "Manuel" && strategy !== "Sadece İzle" && rank > 0) {
@@ -262,6 +269,10 @@ function proposePrice(product, settings = {}) {
     proposed = Math.max(proposed, minimum || 0);
   proposed = roundMoney(Math.min(proposed, maximum));
 
+  if (gap !== null && proposed < current) {
+    proposed = current;
+    blockerCode = "NO_SAFE_PRICE";
+  }
   const action =
     proposed < current
       ? "FIYAT_DUSUR"
@@ -277,7 +288,7 @@ function proposePrice(product, settings = {}) {
     commissionModel: product.hb_cash_commission,
     otherVerifiedCosts: product.hb_cash_other_costs,
     productCost: product.calculated_product_cost,
-    shippingCost: product.calculated_shipping_cost,
+    shippingCost: shippingAt(product, proposed),
     packagingCost: product.packaging_cost,
     serviceFee: product.service_fee,
   };
@@ -288,6 +299,9 @@ function proposePrice(product, settings = {}) {
     oldPrice: current,
     proposedPrice: proposed,
     minPrice: minimum,
+    ...(gap !== null
+      ? { unsafeInterval: true, absoluteMinimum: scalarMinimum }
+      : {}),
     maxPrice: maximum === Number.MAX_SAFE_INTEGER ? null : maximum,
     buyboxPrice: parseNumber(product.buybox_price),
     secondPrice: parseNumber(product.second_price),
@@ -320,11 +334,21 @@ function safetyCheck(context) {
   const current = parseNumber(product.my_price);
   const proposed = parseNumber(proposal.proposedPrice);
   const rank = parseNumber(product.rank);
-  const minimum = Math.max(
+  const scalarMinimum = Math.max(
     parseNumber(product.min_price),
     parseNumber(settings.minimum_price),
   );
+  const gap = gapFloor(product, settings, scalarMinimum);
+  const minimum = gap || scalarMinimum;
   const recovery = current < minimum && proposed > current;
+  const economic = inspectTarget(product, settings, proposed);
+  if (economic) {
+    if (gap === 0 || (gap !== null && proposed < current))
+      failures.push("NO_SAFE_PRICE");
+    for (const code of economic.failures) failures.push(code);
+    const saved = context.lockedAction?.safety_checks?.economicFingerprint;
+    if (saved && saved !== economic.fingerprint) failures.push("STALE_PREVIEW");
+  }
   const productMaxSingle = parseNumber(
     settings.max_single_change_pct,
     parseNumber(global.maxChangePct, Infinity),
@@ -432,7 +456,7 @@ function safetyCheck(context) {
     failures.push("MIN_PROFIT_TL_VIOLATION");
   const costBase =
     parseNumber(product.calculated_product_cost) +
-    parseNumber(product.calculated_shipping_cost) +
+    parseNumber(shippingAt(product, proposed)) +
     parseNumber(product.packaging_cost) +
     parseNumber(product.service_fee);
   const expectedProfitPct =
@@ -467,7 +491,13 @@ function safetyCheck(context) {
   }
   return {
     safe: failures.length === 0,
-    failures,
+    failures: [...new Set(failures)],
+    ...(economic
+      ? {
+          economicFingerprint: economic.fingerprint,
+          targetShipping: economic.shipping,
+        }
+      : {}),
     changePct: roundMoney(changePct),
     dailyNetChangePct: roundMoney(dailyNetChangePct),
     expectedProfitPct: roundMoney(expectedProfitPct),
