@@ -139,7 +139,9 @@ function selectShippingCost({
   if (!(roundedDesi > 0)) return 0;
   const cost = costs.find(
     (item) =>
-      item.carrier === carrier && parseNumber(item.desi_kg) === roundedDesi,
+      (!marketplace || !item.marketplace || item.marketplace === marketplace) &&
+      item.carrier === carrier &&
+      parseNumber(item.desi_kg) === roundedDesi,
   );
   return priceShipping({
     desi: roundedDesi,

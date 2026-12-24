@@ -13,6 +13,9 @@ const carrierSQL = `COALESCE((SELECT NULLIF(value #>> '{}','') FROM system_setti
  (SELECT NULLIF(value #>> '{}','') FROM system_settings WHERE key='default_carrier'),
  '${String(env.defaultCarrier).replaceAll("'", "''")}')`;
 const tariffSQL = `${carrierSQL} AS tariff_carrier,
+ (SELECT jsonb_agg(jsonb_build_array(m.cost_item_code,m.quantity,m.effective_unit_cost,ci.unit_cost,ci.unit_desi) ORDER BY m.id)
+    FROM product_cost_mappings m LEFT JOIN cost_items ci ON ci.item_code=m.cost_item_code
+    WHERE m.marketplace=p.marketplace AND m.barcode=p.barcode) AS economic_recipe,
  (SELECT sc.cost_inc_vat FROM shipping_costs sc
   WHERE sc.marketplace=p.marketplace AND sc.carrier=${carrierSQL}
   AND sc.desi_kg=CEIL(p.desi) AND sc.desi_kg>0) AS standard_shipping`;
@@ -83,6 +86,10 @@ function inspectTarget(p, s, price) {
         +s.minimum_profit_pct || 0,
         +s.minimum_margin_pct || 0,
         p.recipe_id,
+        p.economic_recipe,
+        p.manual_desi_override,
+        p.marketplace_product_id,
+        p.listing_id,
         p.packaging_rule_id,
         x,
       ]),
@@ -102,6 +109,8 @@ function gapFloor(p, s, minimum) {
     )
   )
     return null;
+  // A stale materialized floor must be refreshed, never guessed from a prior approval.
+  if (+p.my_price < +p.min_price && minimum === +p.min_price) return null;
   const start = Math.max(minimum, +p.my_price);
   const x = inputs(p, s, start);
   if (calculateNetProfit(x) >= x.targetProfit) return null;

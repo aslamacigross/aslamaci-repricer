@@ -421,6 +421,8 @@ function safetyCheck(context) {
     settings.auto_update === undefined
       ? product.auto_update
       : settings.auto_update;
+  if (!manual && settings.mode === "MANUAL")
+    failures.push("AUTO_UPDATE_DISABLED");
   if (!manual && !parseBoolean(autoUpdate))
     failures.push("AUTO_UPDATE_DISABLED");
   if (!manual && !parseBoolean(global.repricerEnabled))

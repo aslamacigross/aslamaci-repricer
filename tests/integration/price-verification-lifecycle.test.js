@@ -1989,3 +1989,59 @@ UPDATE products SET my_price=340,list_price=340,min_price=348.78,buybox_price=33
   await approval.editAndApprove(a.id, { proposedPrice: 349.99 }, "operator");
   assert.equal(posts.TRENDYOL, 0);
 });
+for (const m of ["TRENDYOL", "HEPSIBURADA"]) {
+  test(
+    m +
+      ": a policy switch to MANUAL blocks an earlier AUTO order even if its update field remains true",
+    async () => {
+      await db.query("UPDATE products SET min_price=981 WHERE marketplace=$1", [
+        m,
+      ]);
+      const {
+        items: [a],
+      } = await generate(m);
+      await approval.approve(a.id, "old");
+      await db.query(
+        "UPDATE product_settings SET mode='MANUAL' WHERE marketplace=$1",
+        [m],
+      );
+      await assert.rejects(
+        executors[m].apply(a.id, "worker"),
+        (e) =>
+          e.code === "SAFETY_BLOCKED" || /AUTO_UPDATE_DISABLED/.test(e.message),
+      );
+      assert.equal(posts[m], 0);
+    },
+  );
+  test(
+    m +
+      ": a changed recipe during own GET fences the target even when cached cost has not moved",
+    async () => {
+      await db.query("UPDATE products SET min_price=981 WHERE marketplace=$1", [
+        m,
+      ]);
+      const {
+        items: [a],
+      } = await generate(m);
+      await approval.approve(a.id, "old");
+      provider[m].onRead = async () => {
+        await db.query(
+          "INSERT INTO cost_items(item_code,item_name,unit_cost,unit_desi) VALUES('ALT-RECIPE','Proof',448,1) ON CONFLICT DO NOTHING",
+        );
+        await db.query(
+          "INSERT INTO product_cost_mappings(marketplace,barcode,cost_item_code,quantity) VALUES($1,'VERIFY','ALT-RECIPE',1) ON CONFLICT DO NOTHING",
+          [m],
+        );
+      };
+      try {
+        await assert.rejects(executors[m].apply(a.id, "worker"));
+        assert.equal(posts[m], 0);
+      } finally {
+        await db.query(
+          "DELETE FROM product_cost_mappings WHERE cost_item_code='ALT-RECIPE' AND marketplace=$1",
+          [m],
+        );
+      }
+    },
+  );
+}
