@@ -78,14 +78,19 @@ describe("Toplu mapping paneli", () => {
   test.each([
     ["Gratis", "Gratis ürün veya marka ara"],
     ["Watsons", "Watsons ürün veya marka ara"],
-  ])("mapping ekranında %s fiyat havuzu sekmesi açılır", async (supplier, placeholder) => {
-    const user = userEvent.setup();
-    render(<Costs mode="mappings" notify={vi.fn()} />);
-    await user.click(
-      await screen.findByRole("button", { name: new RegExp(`${supplier} havuzu`) }),
-    );
-    expect(await screen.findByPlaceholderText(placeholder)).toBeVisible();
-  });
+  ])(
+    "mapping ekranında %s fiyat havuzu sekmesi açılır",
+    async (supplier, placeholder) => {
+      const user = userEvent.setup();
+      render(<Costs mode="mappings" notify={vi.fn()} />);
+      await user.click(
+        await screen.findByRole("button", {
+          name: new RegExp(`${supplier} havuzu`),
+        }),
+      );
+      expect(await screen.findByPlaceholderText(placeholder)).toBeVisible();
+    },
+  );
 
   test("maliyet kalemlerini panelden toplu yükler", async () => {
     const user = userEvent.setup();
@@ -331,7 +336,9 @@ describe("Kargo pazaryeri ayrımı", () => {
     );
 
     expect(await screen.findByText(/501 tarife/)).toBeVisible();
-    expect(screen.getByText("Sepet baremleri")).toBeVisible();
+    expect(
+      screen.getByText("Sepet baremleri (TY ve HB için uygulanmıyor)"),
+    ).toBeVisible();
     expect(screen.getByText("Kargo maliyeti hesapla")).toBeVisible();
 
     rerender(
@@ -342,7 +349,9 @@ describe("Kargo pazaryeri ayrımı", () => {
     expect(
       screen.getByText("Hepsiburada anlaşmalı kargo tarifesi"),
     ).toBeVisible();
-    expect(screen.getByText("Sepet baremleri")).toBeVisible();
+    expect(
+      screen.getByText("Sepet baremleri (TY ve HB için uygulanmıyor)"),
+    ).toBeVisible();
     expect(screen.getByText("Kargo maliyeti hesapla")).toBeVisible();
     expect(get).toHaveBeenCalledWith(
       expect.stringContaining("marketplace=HEPSIBURADA"),

@@ -244,6 +244,47 @@ function betterHepsiburadaMetadata(current, candidate) {
   return hasUsefulHepsiburadaMetadata(candidate) ? candidate : current;
 }
 
+// Commission identity must not follow generic metadata (e.g. variant group).
+function skuRates(rows) {
+  const index = new Map();
+  for (const row of rows) {
+    for (const key of new Set(
+      metadataIndexKeys(row)
+        .slice(0, 12)
+        .filter(Boolean)
+        .map((k) => String(k).trim()),
+    )) {
+      if (!index.has(key)) index.set(key, []);
+      index.get(key).push(row);
+    }
+  }
+  return (listing) => {
+    const merchant = String(
+      listing.merchantSku ?? listing.merchantSKU ?? "",
+    ).trim();
+    const hb = hepsiburadaListingHbSku(listing);
+    const found = new Set([
+      ...(index.get(merchant) || []),
+      ...(index.get(hb) || []),
+    ]);
+    if (!found.size) return commissionRateValue(listing);
+    const rates = new Set();
+    for (const row of found) {
+      const keys = metadataIndexKeys(row);
+      if (
+        keys
+          .slice(0, 4)
+          .some((x) => x != null && String(x).trim() !== merchant) ||
+        keys.slice(7, 12).some((x) => x != null && String(x).trim() !== hb) ||
+        row.commissionVatIncluded === true ||
+        row.commissionRateIncludesVat === true
+      )
+        return null;
+      rates.add(commissionRateValue(row));
+    }
+    return rates.size === 1 ? [...rates][0] : null;
+  };
+}
 function commissionRateValue(source) {
   const value = Number(
     firstValue(
@@ -593,8 +634,7 @@ class SyncService {
         commissionError = error.message;
       }
     }
-    const commissionByKey = new Map();
-    for (const row of commissionRows) addMetadataIndex(commissionByKey, row);
+    const commissionForListing = skuRates(commissionRows);
     if (this.hepsiburada.fetchAllMerchantProducts) {
       try {
         metadataRows = await this.hepsiburada.fetchAllMerchantProducts({
@@ -893,9 +933,7 @@ class SyncService {
         rank: null,
         hasMultipleSeller: null,
       };
-      const commissionRate =
-        commissionRateValue(metadataForListing(commissionByKey, listing)) ??
-        commissionRateValue(listing);
+      const commissionRate = commissionForListing(listing);
       if (commissionRate) commissionMatched++;
       else {
         commissionMissing++;
@@ -958,7 +996,7 @@ class SyncService {
           locked=EXCLUDED.locked,
           on_sale=EXCLUDED.on_sale,
           approved=EXCLUDED.approved,
-          commission_rate=COALESCE(EXCLUDED.commission_rate,products.commission_rate),
+          commission_rate=EXCLUDED.commission_rate,
           buybox_price=COALESCE(EXCLUDED.buybox_price,products.buybox_price),
           second_price=COALESCE(EXCLUDED.second_price,products.second_price),
           third_price=COALESCE(EXCLUDED.third_price,products.third_price),

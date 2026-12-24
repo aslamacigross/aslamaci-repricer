@@ -245,7 +245,7 @@ test(
 );
 
 test(
-  "seller and co-funded campaigns record lower contribution and leave the future price floor unknown",
+  "seller and co-funded campaigns record lower contribution and do not change the standard future floor",
   pg,
   async () => {
     const profile = cfg.hepsiburadaCashContract.pricingBaseEvidence[0];
@@ -255,8 +255,8 @@ test(
     assert.equal(seller.coverage.campaign.financing, "SELLER");
     assert.deepEqual(seller.comparison, {
       contribution: -39.43,
-      minimum: null,
-      minimumShipping: null,
+      minimum: 769.34,
+      minimumShipping: 94.2,
     });
     profile.hbFundedDiscount = 50;
     profile.sellerFundedDiscount = 23;
@@ -264,7 +264,7 @@ test(
     assert.equal(shared.coverage.campaign.financing, "SHARED");
     assert.equal(shared.comparison.contribution, 0.37);
     assert.equal(shared.currentPrice.sellerRevenue, 706.99);
-    assert.equal(shared.state, "UNKNOWN");
+    assert.equal(shared.state, "VERIFIED");
     assert.equal(shared.pricingAuthorized, false);
   },
 );

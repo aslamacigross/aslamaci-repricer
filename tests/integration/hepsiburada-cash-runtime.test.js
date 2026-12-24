@@ -146,7 +146,7 @@ test.beforeEach(async () => {
     INSERT INTO products(marketplace,barcode,merchant_sku,hb_sku,product_name,category_id,my_price,min_price,
       calculated_product_cost,calculated_shipping_cost,calculated_net_profit,commission_rate,desi,packaging_cost,
       packaging_rule_id,service_fee,target_profit,is_active,on_sale,stock_quantity,auto_update,data_complete,buybox_price,buybox_updated_at)
-      VALUES('HEPSIBURADA','FLOOR','FLOOR','HBCV-FLOOR','Tea','TEA',499,569.14,310,94.2,-8.22,17,1,5,1,13.19,50,TRUE,TRUE,10,TRUE,TRUE,499,NOW()),
+      VALUES('HEPSIBURADA','FLOOR','FLOOR','HBCV-FLOOR','Tea','TEA',499,593.46,310,94.2,-25.19,17,1,5,1,13.19,50,TRUE,TRUE,10,TRUE,TRUE,499,NOW()),
             ('TRENDYOL','FLOOR','TY-FLOOR',NULL,'Separate TY',NULL,999,900,500,100,100,20,1,5,NULL,13,40,TRUE,TRUE,10,FALSE,TRUE,999,NOW());
     INSERT INTO product_settings(marketplace,barcode,mode,strategy,auto_update,minimum_profit_tl,unlimited_increase,
       max_increase_tl,max_single_change_pct,daily_action_limit,min_change_interval_minutes,price_cut_tl)
@@ -320,8 +320,8 @@ test("OFF CostEngine and preview preserve legacy scalars, no external GET", asyn
   cashConfig.hepsiburadaCashEconomyMode = "OFF";
   await engine.recalculate("FLOOR", db, "HEPSIBURADA");
   const p = await hb();
-  assert.equal(Number(p.calculated_net_profit), -8.22);
-  assert.equal(Number(p.min_price), 569.14);
+  assert.equal(Number(p.calculated_net_profit), -25.19);
+  assert.equal(Number(p.min_price), 593.46);
   assert.equal(p.hb_cash_economics, null);
   assert.equal(marketReads, 0);
   assert.equal(commissionReads, 0);
@@ -344,8 +344,8 @@ test("OFF runtime remains compatible without cash column after schema registrati
     );
     await engine.recalculate("FLOOR", db, "HEPSIBURADA");
     const p = await cash.prepare(await hb());
-    assert.equal(Number(p.min_price), 569.14);
-    assert.equal(Number(p.calculated_net_profit), -8.22);
+    assert.equal(Number(p.min_price), 593.46);
+    assert.equal(Number(p.calculated_net_profit), -25.19);
     assert.equal(
       (await repricer.preview("FLOOR", "HEPSIBURADA"))[0].economicComparison,
       undefined,
@@ -369,8 +369,8 @@ test("SHADOW CostEngine caches separate cash economics without changing legacy p
   cashConfig.hepsiburadaCashEconomyMode = "SHADOW";
   await engine.recalculate("FLOOR", db, "HEPSIBURADA");
   const p = await hb();
-  assert.equal(Number(p.calculated_net_profit), -8.22);
-  assert.equal(Number(p.min_price), 569.14);
+  assert.equal(Number(p.calculated_net_profit), -25.19);
+  assert.equal(Number(p.min_price), 593.46);
   assert.equal(p.hb_cash_economics.applied, false);
   assert.equal(p.hb_cash_economics.contribution, -25.19);
   assert.equal(p.hb_cash_economics.commission.gross, 101.8);
@@ -378,7 +378,7 @@ test("SHADOW CostEngine caches separate cash economics without changing legacy p
   assert.equal(posted, 0);
   const preview = (await repricer.preview("FLOOR", "HEPSIBURADA"))[0];
   assert.equal(preview.economicComparison.mode, "SHADOW");
-  assert.equal(preview.proposedPrice, 569.14);
+  assert.equal(preview.proposedPrice, 593.46);
 });
 test("ENFORCE CostEngine uses 20.4 effective rate exactly once and destination floor meets 50 TL", async () => {
   await engine.recalculate("FLOOR", db, "HEPSIBURADA");
@@ -532,7 +532,7 @@ for (const [name, modify] of [
     assert.equal(p.safetyChecks.safe, false);
     assert.equal(posted, 0);
   });
-test("unknown expenses and ambiguous campaign base fail closed", async () => {
+test("unknown expenses block but an optional coupon is not a second listing deduction", async () => {
   cashConfig.hepsiburadaCashContract.expenseEvidence.otherCostsKnown = false;
   assert.equal(
     (await repricer.preview("FLOOR", "HEPSIBURADA"))[0].safetyChecks.safe,
@@ -542,7 +542,7 @@ test("unknown expenses and ambiguous campaign base fail closed", async () => {
   cashConfig.hepsiburadaCashContract.pricingBaseEvidence[0].sellerFundedDiscount = 10;
   assert.equal(
     (await repricer.preview("FLOOR", "HEPSIBURADA"))[0].safetyChecks.safe,
-    false,
+    true,
   );
   assert.equal(posted, 0);
 });
@@ -719,12 +719,10 @@ test("new worker rejects mismatched economic version and missing all-worker decl
     code: "HB_CASH_WORKER_PROTOCOL_REQUIRED",
   });
 });
-test("stale reviewed SKU base/expense/contract are UNKNOWN, not zero expenses", async () => {
-  for (const field of ["base", "expense", "contract"]) {
+test("stale expense/contract are UNKNOWN, not zero expenses", async () => {
+  for (const field of ["expense", "contract"]) {
     const saved = structuredClone(cashConfig.hepsiburadaCashContract);
-    if (field === "base")
-      cashConfig.hepsiburadaCashContract.pricingBaseEvidence[0].checkedAt =
-        new Date(Date.now() - 3600000).toISOString();
+
     if (field === "expense")
       cashConfig.hepsiburadaCashContract.expenseEvidence.checkedAt = new Date(
         Date.now() - 2 * 86400000,
@@ -747,10 +745,10 @@ test("other reviewed expenses are deducted once and floor satisfies the exact pr
   assert.ok(proposal.expectedProfit >= 50);
   assert.ok(proposal.expectedProfit < 50.02);
 });
-test("destination tariff crossing 399.99 re-solves the cash target instead of using current cheap shipping", async () => {
+test("normal desi rate applies on both sides of 399.99", async () => {
   listing.price = 399.99;
   await raw.query(
-    "UPDATE products SET my_price=399.99,calculated_shipping_cost=86.4 WHERE marketplace='HEPSIBURADA'",
+    "UPDATE products SET my_price=399.99,calculated_shipping_cost=94.2 WHERE marketplace='HEPSIBURADA'",
   );
   const p = await cash.prepare(await hb());
   assert.equal(p.min_price, 593.46);
@@ -759,13 +757,11 @@ test("destination tariff crossing 399.99 re-solves the cash target instead of us
   assert.ok(target.expectedProfit >= 50);
   assert.equal(target.economicComparison.targetShipping, 94.2);
 });
-test("ambiguous overlapping tariffs block cash model", async () => {
+test("unrelated overlapping basket bands do not change the active desi tariff", async () => {
   await raw.query(
     "INSERT INTO shipping_barems(marketplace,carrier,min_basket,max_basket,cost_ex_vat,cost_inc_vat) VALUES('HEPSIBURADA','hepsiJET',350,450,90,108)",
   );
-  await assert.rejects(cash.prepare(await hb()), {
-    code: "HB_FLOOR_TARIFF_AMBIGUOUS",
-  });
+  assert.equal((await cash.prepare(await hb())).min_price, 593.46);
   assert.equal(posted, 0);
 });
 test("separate floor pilot and cash scopes must BOTH authorize rank UNKNOWN exception", async () => {
@@ -819,7 +815,7 @@ test("cache OFF rollback requires explicit refresh before legacy pricing resumes
   });
   await engine.recalculate("FLOOR", db, "HEPSIBURADA");
   const p = await cash.prepare(await hb());
-  assert.equal(Number(p.min_price), 569.14);
+  assert.equal(Number(p.min_price), 593.46);
   assert.equal(p.hb_cash_economics, null);
   assert.equal(posted, 0);
 });
@@ -848,7 +844,7 @@ test("active cash migration is registered once; missing schema still fails close
       ),
     );
   }
-  assert.equal(Number((await hb()).min_price), 569.14);
+  assert.equal(Number((await hb()).min_price), 593.46);
   assert.equal(posted, 0);
 });
 // Only these tests claim PostgreSQL MVCC. PGlite cannot prove separate sessions.
@@ -979,7 +975,7 @@ test("same merchantSku with different hbSku receives no new economic behavior", 
   cashConfig.hepsiburadaCashAllowlist[0].hbSku = "ANOTHER-HB";
   const p = (await repricer.preview("FLOOR", "HEPSIBURADA"))[0];
   assert.equal(p.economicComparison, undefined);
-  assert.equal(p.proposedPrice, 569.14);
+  assert.equal(p.proposedPrice, 593.46);
   assert.equal(marketReads, 0);
 });
 test("conflicting own listing seller ID is not our authenticated SKU", async () => {
@@ -997,7 +993,7 @@ test("ENFORCE to SHADOW requires explicit cache normalization, never silently ca
   });
   await engine.recalculate("FLOOR", db, "HEPSIBURADA");
   const p = await cash.prepare(await hb());
-  assert.equal(Number(p.min_price), 569.14);
+  assert.equal(Number(p.min_price), 593.46);
   assert.equal(p.hb_cash_commission, undefined);
 });
 test("cash pending fingerprint cannot be changed by fresh GET metadata alone", async () => {
@@ -1019,7 +1015,7 @@ test("missing economic proof caches UNKNOWN, never a safe zero or legacy cash pr
   assert.equal(p.min_price, null);
   assert.equal(result.items[0].min_price, null);
   assert.equal(p.hb_cash_economics.applied, false);
-  assert.equal(p.hb_cash_economics.legacy.calculated_net_profit, -8.22);
+  assert.equal(p.hb_cash_economics.legacy.calculated_net_profit, -25.19);
   assert.equal(posted, 0);
 });
 for (const sql of [
@@ -1113,7 +1109,6 @@ test("cache prefetch policy change cannot write an old ENFORCE snapshot", async 
 });
 
 for (const [label, field, age, code] of [
-  ["five-minute SKU base", "base", 300001, "HB_CASH_CAMPAIGN_BASE_UNVERIFIED"],
   ["24-hour expense", "expense", 86400001, "HB_CASH_EXPENSE_UNVERIFIED"],
 ])
   test(`expired ${label} blocks ENFORCE dispatch, never falls back to legacy`, async () => {
@@ -1140,18 +1135,16 @@ test("SHADOW action snapshot cannot become ENFORCE authority by changing config"
   assert.equal(posted, 0);
 });
 
-test("SHADOW UNKNOWN cache preserves legacy scalars and grants no economic authority", async () => {
+test("SHADOW without a coupon profile preserves standard scalars and grants no economic authority", async () => {
   cashConfig.hepsiburadaCashEconomyMode = "SHADOW";
   delete cashConfig.hepsiburadaCashContract.pricingBaseEvidence;
   await engine.recalculate("FLOOR", db, "HEPSIBURADA");
   const product = await hb();
-  assert.equal(Number(product.min_price), 569.14);
-  assert.equal(Number(product.calculated_net_profit), -8.22);
+  assert.equal(Number(product.min_price), 593.46);
+  assert.equal(Number(product.calculated_net_profit), -25.19);
   assert.equal(product.hb_cash_economics.applied, false);
   assert.equal(product.hb_cash_economics.pricingAuthorized, false);
-  assert.deepEqual(product.hb_cash_economics.blockers, [
-    "HB_CASH_CAMPAIGN_BASE_UNVERIFIED",
-  ]);
-  assert.equal(product.hb_cash_economics.contribution, undefined);
+  assert.equal(product.hb_cash_economics.blockers, undefined);
+  assert.equal(product.hb_cash_economics.contribution, -25.19);
   assert.equal(posted, 0);
 });

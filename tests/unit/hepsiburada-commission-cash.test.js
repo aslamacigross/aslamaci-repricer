@@ -427,10 +427,8 @@ test("unknown discounted commission-base mapping blocks a floor", () =>
       ),
     { code: "HB_CASH_NONLINEAR_BASE_UNVERIFIED" },
   ));
-test("contradictory destination tariffs still block", () => {
+test("basket bands are inert even if they overlap", () => {
   const f = floorInput();
   f.barems[1].min_basket = 199;
-  assert.throws(() => cashFloorScenario(f), {
-    code: "HB_FLOOR_TARIFF_AMBIGUOUS",
-  });
+  assert.deepEqual(cashFloorScenario(f), cashFloorScenario(floorInput()));
 });

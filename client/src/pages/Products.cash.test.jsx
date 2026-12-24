@@ -45,12 +45,13 @@ test("cash breakdown shows gross once, original SKU rate and included VAT separa
   expect(screen.getByText("₺16,97")).toBeVisible();
   expect(screen.getByText(/Nakit katkı tabanı/)).toBeVisible();
 });
-test("shadow comparison cannot label its gross rate as active pricing", () => {
+test("shadow has no authority and standard pricing already includes VAT", () => {
   show({ ...cash, mode: "SHADOW", applied: false });
   expect(
     screen.getByText(/SHADOW: fiyatlandırma yetkisi vermez/),
   ).toBeVisible();
-  expect(screen.getByText("Komisyon (%17)")).toBeVisible();
+  expect(screen.getByText("Brüt komisyon (%17 + KDV)")).toBeVisible();
+  expect(screen.getByText("₺101,80")).toBeVisible();
   expect(screen.getByText("₺84,83")).toBeVisible();
 });
 test("price changed after cached proof shows unknown rather than stale gross charge", () => {

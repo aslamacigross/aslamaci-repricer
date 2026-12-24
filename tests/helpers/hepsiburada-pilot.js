@@ -17,7 +17,7 @@ function testCommission(product, options = {}) {
         sku: scope.hbSku,
         merchantSku: scope.merchantSku,
         commissionRate: Number(product.commission_rate ?? 17),
-        commissionVatIncluded: true,
+        commissionVatIncluded: false,
       },
     ],
     scope,

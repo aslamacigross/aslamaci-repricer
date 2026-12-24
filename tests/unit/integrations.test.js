@@ -1160,3 +1160,39 @@ test("fiyat aksiyonu batch ve magazadaki fiyat birlikte dogrulaninca tamamlanir"
   assert.equal(result.status, "VERIFIED");
   assert.equal(result.observedPrice, 312.28);
 });
+test("HB sync isolates merchant and SKU rates, never falls back to a stale rate after a conflict", async () => {
+  const saved = [];
+  const sync = new SyncService({
+    audit: {},
+    trendyol: {},
+    hepsiburada: {
+      configured: () => true,
+      fetchAllListings: async () =>
+        [1, 2, 3, 4, 5].map((n) => ({
+          merchantSku: "M" + n,
+          hbSku: "H" + n,
+          price: 260,
+          availableStock: 3,
+          isSalable: true,
+        })),
+      fetchCommissions: async () => [
+        { sku: "H1", commissionRate: 13 },
+        { merchantSku: "M2", hbSku: "H9", commissionRate: 15 },
+        { sku: "H3", commissionRate: 22 },
+        { sku: "H3", commissionRate: 18 },
+        { merchantSku: "M4", commissionRate: 0 },
+      ],
+    },
+    db: {
+      query: async (sql, params) => {
+        if (sql.includes("INSERT INTO products")) {
+          assert.doesNotMatch(sql, /commission_rate=COALESCE/);
+          saved.push(params[13]);
+        }
+        return { rows: [], rowCount: 0 };
+      },
+    },
+  });
+  await sync.hepsiburadaProducts();
+  assert.deepEqual(saved, [13, null, null, null, null]);
+});

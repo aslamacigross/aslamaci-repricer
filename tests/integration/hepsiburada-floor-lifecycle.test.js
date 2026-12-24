@@ -123,7 +123,7 @@ test.beforeEach(async () => {
     INSERT INTO products(marketplace,barcode,merchant_sku,hb_sku,product_name,category_id,my_price,min_price,
       calculated_product_cost,calculated_shipping_cost,calculated_net_profit,commission_rate,desi,packaging_cost,
       packaging_rule_id,service_fee,target_profit,is_active,on_sale,stock_quantity,auto_update,data_complete,buybox_price,buybox_updated_at)
-      VALUES('HEPSIBURADA','FLOOR','FLOOR','HBCV-FLOOR','Tea','TEA',499,569.14,310,94.2,-8.22,17,1,5,1,13.19,50,TRUE,TRUE,10,TRUE,TRUE,499,NOW()),
+      VALUES('HEPSIBURADA','FLOOR','FLOOR','HBCV-FLOOR','Tea','TEA',499,593.46,310,94.2,-8.22,17,1,5,1,13.19,50,TRUE,TRUE,10,TRUE,TRUE,499,NOW()),
             ('TRENDYOL','FLOOR','TY-FLOOR',NULL,'Separate TY',NULL,999,900,500,100,100,20,1,5,NULL,13,40,TRUE,TRUE,10,FALSE,TRUE,999,NOW());
     INSERT INTO product_settings(marketplace,barcode,mode,strategy,auto_update,minimum_profit_tl,unlimited_increase,
       max_increase_tl,max_single_change_pct,daily_action_limit,min_change_interval_minutes,price_cut_tl)
@@ -226,7 +226,7 @@ test("SKU commission proof works with ZERO category rules and persists preview/r
   assert.equal(preview.safetyChecks.hbFloorRecovery.commission.rate, 17);
   assert.equal(
     preview.safetyChecks.hbFloorRecovery.commission.vatBasis,
-    "INCLUDED",
+    "EXCLUDED",
   );
   assert.deepEqual(await snapshot(), before);
   assert.equal(posted, 0);
@@ -270,13 +270,8 @@ for (const [label, change, code] of [
   ],
   ["rate conflict", (e) => ({ ...e, rate: 18 }), "HB_FLOOR_COMMISSION_CHANGED"],
   [
-    "VAT exclusive",
-    (e) => ({ ...e, vatBasis: "EXCLUDED" }),
-    "HB_FLOOR_COMMISSION_VAT_UNVERIFIED",
-  ],
-  [
-    "VAT unknown",
-    (e) => ({ ...e, vatBasis: "UNKNOWN" }),
+    "invalid VAT semantics",
+    (e) => ({ ...e, vatBasis: "CONFLICT" }),
     "HB_FLOOR_COMMISSION_VAT_UNVERIFIED",
   ],
 ])
@@ -435,16 +430,16 @@ test("missing final commission snapshot cannot trigger HTTP inside final validat
   assert.equal(posted, 0);
 });
 
-test("historical Ceylon 2x225 fixture is ONLY a synthetic VAT-inclusive scenario", async () => {
+test("Ceylon 2x225 uses HB net rate plus VAT", async () => {
   await raw.query(`DELETE FROM commission_rules;
-    UPDATE products SET calculated_product_cost=450,min_price=737.82,my_price=729.99 WHERE marketplace='HEPSIBURADA' AND barcode='FLOOR';
+    UPDATE products SET calculated_product_cost=450,min_price=769.34,my_price=729.99 WHERE marketplace='HEPSIBURADA' AND barcode='FLOOR';
     UPDATE cost_items SET unit_cost=225,unit_desi=0.5 WHERE id=1;
     UPDATE product_cost_mappings SET quantity=2 WHERE marketplace='HEPSIBURADA' AND barcode='FLOOR';
     UPDATE file_market_items SET current_price=225 WHERE id=1;`);
   listing.price = 729.99;
   const preview = (await repricer.preview("FLOOR", "HEPSIBURADA"))[0];
   assert.equal(preview.safetyChecks.safe, true, JSON.stringify(preview));
-  assert.equal(preview.proposedPrice, 737.82);
+  assert.equal(preview.proposedPrice, 769.34);
   assert.equal(posted, 0);
 });
 async function generate() {
@@ -472,7 +467,7 @@ test("real SELECT evidence → preview → atomic creation → approval → exec
   const before = await snapshot();
   const preview = (await repricer.preview("FLOOR", "HEPSIBURADA"))[0];
   assert.equal(preview.safetyChecks.safe, true, JSON.stringify(preview));
-  assert.equal(preview.proposedPrice, 569.14);
+  assert.equal(preview.proposedPrice, 593.46);
   assert.equal(posted, 0);
   assert.deepEqual(await snapshot(), before);
   const a = await generate();
@@ -501,7 +496,7 @@ test("real SELECT evidence → preview → atomic creation → approval → exec
   );
   assert.equal(
     Number((await products.get("FLOOR", "HEPSIBURADA")).my_price),
-    569.14,
+    593.46,
   );
   const after = await snapshot();
   assert.deepEqual(after.recipes, before.recipes);
@@ -663,7 +658,7 @@ test("MANUAL change during preflight cannot leak an approved POST", async () => 
   assert.equal(posted, 0);
 });
 test("destination tariff survives complete action flow and confirmed CostEngine refresh", async () => {
-  await raw.query(`UPDATE products SET calculated_product_cost=144,desi=3,calculated_shipping_cost=86.4,
+  await raw.query(`UPDATE products SET calculated_product_cost=144,desi=3,calculated_shipping_cost=112.8,
     packaging_cost=25,commission_rate=15,target_profit=200,my_price=386.87,min_price=551.28
     WHERE marketplace='HEPSIBURADA' AND barcode='FLOOR';
     UPDATE commission_rules SET commission_rate=15;
@@ -680,7 +675,7 @@ test("destination tariff survives complete action flow and confirmed CostEngine 
       commission_rate: 15,
     });
   const a = await generate();
-  assert.equal(Number(a.proposed_price), 582.34);
+  assert.equal(Number(a.proposed_price), 603.65);
   assert.equal(Number(a.expected_profit), 200);
   await approval.approve(a.id, "operator");
   await executor.apply(a.id, "operator");
@@ -690,7 +685,7 @@ test("destination tariff survives complete action flow and confirmed CostEngine 
   await actions.confirmApplied(a.id, verification);
   const p = await products.get("FLOOR", "HEPSIBURADA");
   assert.equal(Number(p.calculated_shipping_cost), 112.8);
-  assert.equal(Number(p.min_price), 582.34);
+  assert.equal(Number(p.min_price), 603.65);
   assert.equal(Number(p.calculated_net_profit), 200);
 });
 test("failed CostEngine verification rolls back success, price and dependent writes", async () => {
@@ -1199,7 +1194,7 @@ test("last GET tariff transition invalidates an otherwise approved target", asyn
   readHook = async (n) => {
     if (n === last)
       await raw.query(
-        "INSERT INTO shipping_barems(marketplace,carrier,min_basket,max_basket,cost_ex_vat,cost_inc_vat) VALUES('HEPSIBURADA','hepsiJET',400,599.99,125,150)",
+        "UPDATE shipping_costs SET cost_inc_vat=150 WHERE marketplace='HEPSIBURADA' AND carrier='hepsiJET' AND desi_kg=1",
       );
   };
   await assert.rejects(executor.apply(a.id, "operator"));
@@ -1267,7 +1262,7 @@ test("identity-only does not auto-enable a floor target correction at a new tari
   readHook = async (n) => {
     if (n === last)
       await raw.query(
-        "INSERT INTO shipping_barems(marketplace,carrier,min_basket,max_basket,cost_ex_vat,cost_inc_vat) VALUES('HEPSIBURADA','hepsiJET',550,599.99,125,150)",
+        "UPDATE shipping_costs SET cost_inc_vat=150 WHERE marketplace='HEPSIBURADA' AND carrier='hepsiJET' AND desi_kg=1",
       );
   };
   await assert.rejects(executor.apply(a.id, "operator"));

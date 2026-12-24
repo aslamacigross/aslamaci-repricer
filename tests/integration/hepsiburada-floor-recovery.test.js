@@ -63,7 +63,7 @@ function fixture() {
     buybox_price: 499,
     buybox_updated_at: new Date(now).toISOString(),
     my_price: 499,
-    min_price: 569.14,
+    min_price: 593.46,
     calculated_product_cost: 310,
     calculated_shipping_cost: 94.2,
     calculated_net_profit: -8.22,
@@ -184,7 +184,7 @@ test("rank NULL: all independent evidence permits only the verified upward floor
   const r = await f.service.evaluate(f.input());
   assert.equal(r.safety.safe, true);
   assert.deepEqual(r.safety.failures, []);
-  assert.equal(r.proposal.proposedPrice, 569.14);
+  assert.equal(r.proposal.proposedPrice, 593.46);
   assert.equal(r.proposal.action, "MIN_FIYATA_TOPARLA");
   assert.equal(r.proposal.expectedProfit, 50);
   assert.equal(f.gets(), 1);
@@ -501,7 +501,7 @@ test("legacy/manual/reversal actions never get a new executor bypass", async () 
         id: 4,
         action: "MIN_FIYATA_TOPARLA",
         old_price: 499,
-        proposed_price: 569.14,
+        proposed_price: 593.46,
         ...action,
       },
     });
@@ -535,7 +535,7 @@ test("verified Bizim quantity tier uses the existing tier selector", async () =>
   f.batch.rates[0].desi_kg = 3;
   const r = await f.service.evaluate(f.input());
   assert.equal(r.safety.safe, true);
-  assert.ok(r.proposal.proposedPrice > 569.14);
+  assert.ok(r.proposal.proposedPrice > 593.46);
   f.row.effective_unit_cost = 310;
   f.product.calculated_product_cost = 930;
   assert.ok(
@@ -616,18 +616,18 @@ test("multiple physical components aggregate independently into the verified cos
   f.batch.rates[0].desi_kg = 2;
   const r = await f.service.evaluate(f.input());
   assert.equal(r.safety.safe, true);
-  assert.equal(r.proposal.proposedPrice, 593.24);
+  assert.equal(r.proposal.proposedPrice, 618.58);
 });
 
 // Historical identities/prices are fixture references only. Synthetic costs
 // reproduce the reference floors; they are not historical cost observations.
-// Explicit synthetic gross commission does not certify live HB VAT semantics.
+// Explicit synthetic net commission does not certify live HB VAT semantics.
 for (const c of [
   {
     merchantSku: "HARRASCEYLON2",
     hbSku: "HBCV0000H9KXKJ",
     current: 729.99,
-    floor: 737.82,
+    floor: 769.34,
     unit: 225,
     quantity: 2,
     code: "391",
@@ -636,7 +636,7 @@ for (const c of [
     merchantSku: "8695471124202",
     hbSku: "ZYULKER0182203",
     current: 499,
-    floor: 569.14,
+    floor: 593.46,
     unit: 310,
     quantity: 1,
     code: "OBACAY",
@@ -645,7 +645,7 @@ for (const c of [
     merchantSku: "OBACAYEARLGREYDEMLİKPOSET",
     hbSku: "HBCV0000GH0UCP",
     current: 498.99,
-    floor: 557.1,
+    floor: 580.89,
     unit: 300,
     quantity: 1,
     code: "EARL",

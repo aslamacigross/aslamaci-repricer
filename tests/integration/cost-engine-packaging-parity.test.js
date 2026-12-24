@@ -6,13 +6,15 @@ const { createPglitePool } = require("../helpers/pglite-pool");
 async function createFixture() {
   const db = await createPglitePool();
   await db.query(`
-    CREATE TABLE system_settings(key TEXT PRIMARY KEY,value TEXT);
-    CREATE TABLE cost_items(
+    CREATE TABLE system_settings(key TEXT PRIMARY KEY,value jsonb);
+    CREATE TABLE cost_item_file_links(file_market_item_id integer, cost_item_code text,status text);
+    CREATE TABLE file_market_items(id integer,supplier_code text,current_price numeric,last_seen_at timestamptz,raw_data jsonb,source_key text);
+    CREATE TABLE cost_items(price_source text,
       item_code TEXT PRIMARY KEY,unit_cost NUMERIC NOT NULL,unit_desi NUMERIC
     );
     CREATE TABLE product_cost_mappings(
       marketplace TEXT NOT NULL,barcode TEXT NOT NULL,cost_item_code TEXT NOT NULL,
-      quantity NUMERIC NOT NULL,effective_unit_cost NUMERIC
+      quantity NUMERIC NOT NULL,supplier_price_tier jsonb,effective_unit_cost NUMERIC
     );
     CREATE TABLE shipping_barems(
       id BIGSERIAL PRIMARY KEY,marketplace TEXT NOT NULL,carrier TEXT NOT NULL,
@@ -46,10 +48,11 @@ async function createFixture() {
     );
 
     INSERT INTO system_settings(key,value) VALUES
-      ('default_carrier_trendyol','PARITY_CARRIER'),
-      ('default_carrier_hepsiburada','PARITY_CARRIER'),
+      ('default_carrier_trendyol','"PARITY_CARRIER"'),
+      ('default_carrier_hepsiburada','"PARITY_CARRIER"'),
       ('service_fee_trendyol','10'),
       ('service_fee_hepsiburada','10');
+    INSERT INTO shipping_costs SELECT m,'PARITY_CARRIER',desi,60 FROM (VALUES ('HEPSIBURADA'),('TRENDYOL')) AS markets(m) CROSS JOIN (VALUES(2),(5),(1000)) AS volumes(desi);
     INSERT INTO shipping_barems(
       marketplace,carrier,min_basket,max_basket,cost_inc_vat
     ) VALUES

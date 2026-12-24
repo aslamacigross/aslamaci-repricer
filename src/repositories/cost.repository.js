@@ -922,7 +922,7 @@ class CostRepository {
            ELSE NULL
          END,
          updated_at=NOW()
-       WHERE marketplace=$3 AND category_id=$2`,
+       WHERE marketplace=$3 AND category_id=$2 AND marketplace<>'HEPSIBURADA'`,
       [input.commission_rate, input.category_id, marketplace],
     );
     return row;
@@ -992,7 +992,7 @@ class CostRepository {
                ELSE NULL
              END,
              updated_at=NOW()
-           WHERE marketplace=$3 AND category_id=$2`,
+           WHERE marketplace=$3 AND category_id=$2 AND marketplace<>'HEPSIBURADA'`,
           [Number(row.commission_rate), categoryId, selectedMarketplace],
         );
       }

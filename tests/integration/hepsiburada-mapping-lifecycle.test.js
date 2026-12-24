@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { newDb } = require("pg-mem");
+const { createDisposablePostgres } = require("../helpers/disposable-postgres");
 const { migrate } = require("../../src/db/migrate");
 const {
   MappingAutomationRepository,
@@ -13,31 +13,8 @@ const {
 } = require("../../src/services/hepsiburada.service");
 
 async function pgFixture() {
-  const memory = newDb({
-    autoCreateForeignKeyIndices: true,
-    noAstCoverageCheck: true,
-  });
-  memory.public.registerFunction({
-    name: "hashtext",
-    args: ["text"],
-    returns: "integer",
-    implementation: (value) => String(value || "").length,
-  });
-  memory.public.registerFunction({
-    name: "nullif",
-    args: ["text", "text"],
-    returns: "text",
-    implementation: (left, right) => (left === right ? null : left),
-  });
-  memory.public.registerFunction({
-    name: "btrim",
-    args: ["text"],
-    returns: "text",
-    implementation: (value) => String(value || "").trim(),
-  });
-  const adapter = memory.adapters.createPg();
-  const db = new adapter.Pool();
-  await migrate("up", db, { compatibility: "pg-mem" });
+  const db = await createDisposablePostgres();
+  await migrate("up", db);
   const withTransaction = async (work) => {
     const client = await db.connect();
     try {
@@ -519,7 +496,10 @@ test("HB hicbir kaynak metadata cozemezse incomplete kalir ve mapping target olm
   assert.equal(product.needs_cost_mapping, true);
 
   const targets = await hepsiburadaTargets(db, withTransaction);
-  assert.equal(targets.some((row) => row.barcode === "HB-NO-META"), false);
+  assert.equal(
+    targets.some((row) => row.barcode === "HB-NO-META"),
+    false,
+  );
   await db.end();
 });
 
@@ -663,9 +643,7 @@ test("HB public search embedded state exact SKU metadatasini parse eder", () => 
       });
     </script>`;
 
-  const metadata = parseHepsiburadaPublicSearchHtml(html, [
-    "HBCV00003AZK33",
-  ]);
+  const metadata = parseHepsiburadaPublicSearchHtml(html, ["HBCV00003AZK33"]);
 
   assert.equal(metadata.productName, "Marifet Pofesyonel Kakao 2 x 1 kg");
   assert.equal(metadata.brand, "Marifet");
@@ -688,9 +666,7 @@ test("HB public search baska SKU sonucunu metadata olarak kabul etmez", () => {
       };
     </script>`;
 
-  const metadata = parseHepsiburadaPublicSearchHtml(html, [
-    "HBCV00003AZK33",
-  ]);
+  const metadata = parseHepsiburadaPublicSearchHtml(html, ["HBCV00003AZK33"]);
 
   assert.equal(metadata, null);
 });
@@ -1040,7 +1016,10 @@ test("HB verified GTIN cross-market enrichment guvenli metadata saglar", async (
   assert.equal(product.product_name, "Harras Tereyağlı Kurabiye 180 g");
   assert.equal(product.brand, "Harras");
   assert.equal(product.category_name, "Kurabiye");
-  assert.equal(product.product_image_url, "https://example.test/ty-kurabiye.jpg");
+  assert.equal(
+    product.product_image_url,
+    "https://example.test/ty-kurabiye.jpg",
+  );
   assert.equal(product.catalog_gtin, "8690637712142");
   assert.equal(product.data_status, "MAPPING_MISSING");
   await db.end();

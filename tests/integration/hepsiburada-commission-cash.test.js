@@ -68,10 +68,10 @@ async function state() {
   ).rows[0];
 }
 
-test("real CostEngine reproduces missing commission VAT; isolated cash snapshot exposes the difference", async () => {
+test("real CostEngine agrees with the gross HB snapshot", async () => {
   const f = await inputs();
-  assert.equal(Number(f.product.min_price), 569.14);
-  assert.equal(Number(f.product.calculated_net_profit), -8.22);
+  assert.equal(Number(f.product.min_price), 593.46);
+  assert.equal(Number(f.product.calculated_net_profit), -25.19);
   assert.equal(cashSnapshot(f).contribution, -25.19);
   assert.equal(cashSnapshot(f).evidence.commission.vat, 16.97);
 });
