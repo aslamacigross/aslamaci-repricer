@@ -21,17 +21,17 @@ function fixture() {
   };
 }
 
-test("kargo onizleme barem yerine KDV dahil desi kullanır", async () => {
+test("kargo onizleme TY Tablo 2 tutarını kullanır", async () => {
   const service = new ShippingService({ shipping: async () => fixture() });
   const result = await service.preview({
     sale_price: 150,
     desi: 1.5,
     carrier: "TEX",
   });
-  assert.equal(result.shippingSource, "DESI");
-  assert.equal(result.shippingCost, 93.05);
+  assert.equal(result.shippingSource, "TABLO_2");
+  assert.equal(result.shippingCost, 88);
   assert.equal(result.packagingCost, 15);
-  assert.equal(result.totalFulfillmentCost, 108.05);
+  assert.equal(result.totalFulfillmentCost, 103);
   assert.deepEqual(result.warnings, []);
 });
 

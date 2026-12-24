@@ -1,3 +1,4 @@
+const { priceShipping, table2 } = require("./shipping-policy");
 const {
   parseNumber,
   decimalToInteger,
@@ -21,7 +22,7 @@ function grossMinor(price, r) {
   const net = divideRounded(price * r, PERCENT_SCALE);
   return net + divideRounded(net, 5n);
 }
-function calculateMinimumPrice(input) {
+function flatMinimum(input) {
   const commissionRate = rateUnits(input.commissionRate);
   const base =
     cents(input.productCost) +
@@ -41,7 +42,45 @@ function calculateMinimumPrice(input) {
       candidate++;
     return money(candidate);
   }
+  // p - round(p*r) >= base iff p*(1-r) > base - half a cent.
+  if (input.marketplace === "TRENDYOL")
+    return money(((2n * base - 1n) * PERCENT_SCALE) / (2n * denominator) + 1n);
   return money(divideRounded(base * PERCENT_SCALE, denominator));
+}
+
+function calculateMinimumPrice(input) {
+  const bands = table2(input);
+  const lower = Math.max(0, Number(input.lowerPrice || 0));
+  const upper = Number(input.upperPrice ?? Infinity);
+  if (!bands && !lower && upper === Infinity) return flatMinimum(input);
+  if (bands && !(input.shippingCost > 0)) return 0;
+  const windows = bands
+    ? [
+        [0.01, 199.99, bands[0]],
+        [200, 349.99, bands[1]],
+        [350, Infinity, input.shippingCost],
+      ]
+    : [[0.01, Infinity, input.shippingCost]];
+  for (const [start, end, shippingCost] of windows) {
+    const flat = flatMinimum({ ...input, shippingCost });
+    if (!flat) continue;
+    const limit = Math.min(upper, end);
+    let candidate = Math.max(start, lower, flat);
+    // HB rounds net and VAT separately, so verify even a user-supplied lower bound.
+    if (candidate > limit) continue;
+    while (candidate <= limit) {
+      const profit = calculateNetProfit({
+        ...input,
+        salePrice: candidate,
+        shippingCost,
+      });
+      if (cents(profit) >= cents(input.targetProfit)) return candidate;
+      if (!netHB(input) || candidate > Math.max(start, lower, flat) + 0.02)
+        break;
+      candidate = money(cents(candidate) + 1n);
+    }
+  }
+  return 0;
 }
 
 function calculateCommissionAmount(input) {
@@ -74,7 +113,7 @@ function calculateNetProfit(input) {
     salePrice -
       commission -
       cents(input.productCost) -
-      cents(input.shippingCost) -
+      cents(priceShipping(input)) -
       cents(input.packagingCost) -
       cents(input.serviceFee) -
       cents(input.otherVerifiedCosts || 0),
@@ -88,15 +127,28 @@ function calculateNetMargin(input) {
   return integerToDecimal(divideRounded(profit * 100n * 100n, salePrice), 2);
 }
 
-// TY and HB do not qualify for basket subsidies. Never fall back to
-// a basket rate, even when the carrier tariff is missing.
-function selectShippingCost({ desi, costs = [], carrier }) {
+function selectShippingCost({
+  desi,
+  costs = [],
+  carrier,
+  marketplace,
+  salePrice,
+  eligible,
+}) {
   const roundedDesi = Math.ceil(parseNumber(desi));
+  if (!(roundedDesi > 0)) return 0;
   const cost = costs.find(
     (item) =>
       item.carrier === carrier && parseNumber(item.desi_kg) === roundedDesi,
   );
-  return cost ? parseNumber(cost.cost_inc_vat) : 0;
+  return priceShipping({
+    desi: roundedDesi,
+    carrier,
+    marketplace,
+    salePrice,
+    eligible,
+    standardShipping: cost?.cost_inc_vat,
+  });
 }
 
 function selectPackagingCost(desi, rules = []) {

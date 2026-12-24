@@ -2339,7 +2339,7 @@ function Shipping({
       ],
     ],
     barems: [
-      "Sepet baremleri (TY ve HB için uygulanmıyor)",
+      "Eski baremler (hesapta kullanılmaz)",
       [
         { key: "carrier", label: "Kargo" },
         { key: "barem_name", label: "Barem" },
@@ -2479,8 +2479,10 @@ function Shipping({
           </strong>
           {query.marketplace === "TRENDYOL" ? (
             <p>
-              Paneldeki kargo tutarı KDV hariçtir. Hesap motoru yüzde 20 KDV
-              eklenmiş gerçek ödeme tutarını kullanır.
+              Standart liste KDV hariçtir. Uygun yurt içi gönderide 10 desi
+              dahil, 350 TL altında taşıyıcının Tablo 2 ücreti uygulanır.
+              Diğerlerinde standart desi ücreti geçerlidir. Hesaplar KDV
+              dahildir.
             </p>
           ) : (
             <p>

@@ -1,3 +1,4 @@
+const { band } = require("../domain/shipping-policy");
 const {
   selectShippingCost,
   selectPackagingCost,
@@ -9,7 +10,13 @@ class ShippingService {
     this.costs = costs;
   }
 
-  async preview({ sale_price, desi, carrier, marketplace = "TRENDYOL" }) {
+  async preview({
+    sale_price,
+    desi,
+    carrier,
+    eligible = true,
+    marketplace = "TRENDYOL",
+  }) {
     const data = await this.costs.shipping(marketplace);
     const salePrice = Number(sale_price);
     const dimensionalWeight = Number(desi);
@@ -26,6 +33,8 @@ class ShippingService {
     );
     const shippingCost = selectShippingCost({
       salePrice,
+      marketplace,
+      eligible,
       desi: dimensionalWeight,
 
       costs: data.rates,
@@ -35,8 +44,17 @@ class ShippingService {
       dimensionalWeight,
       data.packaging,
     );
+    const supported =
+      shippingCost > 0 &&
+      band({
+        marketplace,
+        carrier,
+        desi: dimensionalWeight,
+        salePrice,
+        eligible,
+      }) != null;
     const warnings = [];
-    if (!selectedRate) warnings.push("SHIPPING_RATE_MISSING");
+    if (!shippingCost) warnings.push("SHIPPING_RATE_MISSING");
     if (!selectedPackaging) warnings.push("PACKAGING_RULE_MISSING");
     return {
       salePrice,
@@ -44,14 +62,16 @@ class ShippingService {
       roundedDesi,
       carrier,
       marketplace,
-      shippingSource: selectedRate ? "DESI" : "NONE",
+      shippingSource: supported ? "TABLO_2" : shippingCost ? "DESI" : "NONE",
       shippingCost,
       packagingCost,
       totalFulfillmentCost: integerToDecimal(
         decimalToInteger(shippingCost, 2) + decimalToInteger(packagingCost, 2),
         2,
       ),
-      selectedBarem: null,
+      selectedBarem: supported
+        ? { carrier, cost_inc_vat: shippingCost, barem_name: "Tablo 2" }
+        : null,
       selectedRate: selectedRate || null,
       selectedPackaging: selectedPackaging || null,
       warnings,
