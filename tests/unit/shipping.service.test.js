@@ -21,17 +21,17 @@ function fixture() {
   };
 }
 
-test("kargo onizleme baremi desi tarifesinden once secer", async () => {
+test("kargo onizleme barem yerine KDV dahil desi kullanır", async () => {
   const service = new ShippingService({ shipping: async () => fixture() });
   const result = await service.preview({
     sale_price: 150,
     desi: 1.5,
     carrier: "TEX",
   });
-  assert.equal(result.shippingSource, "BAREM");
-  assert.equal(result.shippingCost, 40.99);
+  assert.equal(result.shippingSource, "DESI");
+  assert.equal(result.shippingCost, 93.05);
   assert.equal(result.packagingCost, 15);
-  assert.equal(result.totalFulfillmentCost, 55.99);
+  assert.equal(result.totalFulfillmentCost, 108.05);
   assert.deepEqual(result.warnings, []);
 });
 

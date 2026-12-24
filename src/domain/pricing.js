@@ -88,22 +88,10 @@ function calculateNetMargin(input) {
   return integerToDecimal(divideRounded(profit * 100n * 100n, salePrice), 2);
 }
 
-function selectShippingCost({
-  salePrice,
-  desi,
-  barems = [],
-  costs = [],
-  carrier,
-}) {
-  const price = parseNumber(salePrice);
+// TY and HB do not qualify for basket subsidies. Never fall back to
+// a basket rate, even when the carrier tariff is missing.
+function selectShippingCost({ desi, costs = [], carrier }) {
   const roundedDesi = Math.ceil(parseNumber(desi));
-  const barem = barems.find(
-    (item) =>
-      item.carrier === carrier &&
-      price >= parseNumber(item.min_basket) &&
-      price <= parseNumber(item.max_basket),
-  );
-  if (barem) return parseNumber(barem.cost_inc_vat);
   const cost = costs.find(
     (item) =>
       item.carrier === carrier && parseNumber(item.desi_kg) === roundedDesi,

@@ -60,7 +60,9 @@ function supplierLabel(code) {
       ROSSMANN: "Rossmann",
       GRATIS: "Gratis",
       WATSONS: "Watsons",
-    }[code] || code || "Tedarikçi"
+    }[code] ||
+    code ||
+    "Tedarikçi"
   );
 }
 
@@ -867,7 +869,9 @@ function IntegrityIssueRow({ item, category, onOpen }) {
       <div>
         <div className="integrity-row-heading">
           <strong>{title}</strong>
-          <Badge tone={integrityTone(category)}>{integrityLabel(category)}</Badge>
+          <Badge tone={integrityTone(category)}>
+            {integrityLabel(category)}
+          </Badge>
         </div>
         <p>{integrityReason(item, category)}</p>
         <div className="metric-row">
@@ -1075,7 +1079,9 @@ function IntegrityResolutionForm({ item, category, form, onChange }) {
             >
               {(item.legacy_links || []).map((link) => (
                 <option
-                  key={link.costItemId || link.legacyLinkId || link.costItemCode}
+                  key={
+                    link.costItemId || link.legacyLinkId || link.costItemCode
+                  }
                   value={link.costItemId || ""}
                 >
                   {link.itemName || link.costItemCode}
@@ -1092,7 +1098,9 @@ function IntegrityResolutionForm({ item, category, form, onChange }) {
             >
               {(item.legacy_links || []).map((link) => (
                 <option
-                  key={link.costItemId || link.legacyLinkId || link.costItemCode}
+                  key={
+                    link.costItemId || link.legacyLinkId || link.costItemCode
+                  }
                   value={link.costItemId || ""}
                 >
                   {link.itemName || link.costItemCode}
@@ -1234,7 +1242,8 @@ function defaultIntegrityForm(item, category) {
   if (category === "duplicates") {
     const candidates = item.candidates || [];
     return {
-      sourceCostItemId: candidates[1]?.costItemId || candidates[0]?.costItemId || "",
+      sourceCostItemId:
+        candidates[1]?.costItemId || candidates[0]?.costItemId || "",
       targetCostItemId: candidates[0]?.costItemId || "",
       reason: "Duplicate maliyet kalemi",
     };
@@ -1291,7 +1300,11 @@ function buildIntegrityPreviewRequest(item, category, form) {
         targetCostItemId: Number(form.targetCostItemId),
       },
     };
-  if (category === "manual-live" && item.cost_item_id && item.candidate_offer_id)
+  if (
+    category === "manual-live" &&
+    item.cost_item_id &&
+    item.candidate_offer_id
+  )
     return {
       operationType: "MANUAL_TO_LIVE",
       payload: {
@@ -1322,7 +1335,9 @@ function integrityOperationLabel(operationType) {
 }
 
 function integrityTone(category) {
-  if (["orphan-mappings", "orphan-links", "source-anomalies"].includes(category))
+  if (
+    ["orphan-mappings", "orphan-links", "source-anomalies"].includes(category)
+  )
     return "warning";
   return "info";
 }
@@ -1347,10 +1362,8 @@ function integrityTitle(item, category) {
     return `${item.marketplace} · ${item.product_name || item.barcode}`;
   if (category === "orphan-links")
     return item.supplier_product_name || item.cost_item_code;
-  if (category === "manual-live")
-    return item.item_name;
-  if (category === "source-anomalies")
-    return item.item_name;
+  if (category === "manual-live") return item.item_name;
+  if (category === "source-anomalies") return item.item_name;
   if (category === "duplicates")
     return `${item.candidate_count} maliyet adayı · ${item.normalized_key}`;
   return "Veri bütünlüğü kaydı";
@@ -1417,10 +1430,16 @@ function integrityDetailRows(item, category) {
     return [
       ["Supplier", supplierLabel(item.supplier_code)],
       ["Supplier ürün", item.supplier_product_name],
-      ["Canlı fiyat", item.current_price == null ? "Bilinmiyor" : money(item.current_price)],
+      [
+        "Canlı fiyat",
+        item.current_price == null ? "Bilinmiyor" : money(item.current_price),
+      ],
       ["Durum", item.availability],
       ["Son kontrol", date(item.checked_at || item.last_seen_at)],
-      ["Neden paralel?", `${item.legacy_link_count} legacy link aynı supplier offer'a bağlı`],
+      [
+        "Neden paralel?",
+        `${item.legacy_link_count} legacy link aynı supplier offer'a bağlı`,
+      ],
     ];
   if (category === "orphan-mappings")
     return [
@@ -1500,7 +1519,8 @@ function integrityResolutionOptions(category) {
       },
       {
         title: "Yanlış legacy bağlantıyı karantinaya al",
-        description: "Orphan legacy kayıt business data silmeden güvenli ayrılır.",
+        description:
+          "Orphan legacy kayıt business data silmeden güvenli ayrılır.",
       },
     ],
     "manual-live": [
@@ -1511,7 +1531,8 @@ function integrityResolutionOptions(category) {
       },
       {
         title: "Aynı ürün değil",
-        description: "Aday reddedilir; manual kayıt kendi kontrol döngüsünde kalır.",
+        description:
+          "Aday reddedilir; manual kayıt kendi kontrol döngüsünde kalır.",
       },
     ],
     "source-anomalies": [
@@ -2318,7 +2339,7 @@ function Shipping({
       ],
     ],
     barems: [
-      "Sepet baremleri",
+      "Sepet baremleri (TY ve HB için uygulanmıyor)",
       [
         { key: "carrier", label: "Kargo" },
         { key: "barem_name", label: "Barem" },
@@ -2464,7 +2485,7 @@ function Shipping({
           ) : (
             <p>
               {pagination.total > 0
-                ? "13 Temmuz 2026 tarihli kaynak tarifeden aktarılmıştır. Hepsiburada baremleri ve ambalaj kuralları ayrı tablolardan uygulanır."
+                ? "13 Temmuz 2026 tarihli kaynak tarifeden aktarılmıştır. Hesaplamada KDV dahil desi tarifesi ve ambalaj kuralları kullanılır."
                 : "Henüz Hepsiburada tarifesi yüklenmemiş. Paketli 13 Temmuz 2026 tarifesini güvenli biçimde içe aktarabilirsiniz."}
             </p>
           )}

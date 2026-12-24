@@ -82,7 +82,7 @@ test("adet ve birim maliyet carpimi kurus hassasiyetinde yuvarlanir", () => {
   assert.equal(multiplyDecimals(3, 0.1), 0.3);
   assert.equal(multiplyDecimals(1.5, 79.05), 118.58);
 });
-test("sepet baremi desi tarifesinden once gelir", () => {
+test("sepet baremi uygulanmaz", () => {
   const result = selectShippingCost({
     salePrice: 312.28,
     desi: 1.5,
@@ -92,7 +92,7 @@ test("sepet baremi desi tarifesinden once gelir", () => {
     ],
     costs: [{ carrier: "TEX", desi_kg: 2, cost_inc_vat: 93.05 }],
   });
-  assert.equal(result, 79);
+  assert.equal(result, 93.05);
 });
 test("desi ve ambalaj secimi yukari yuvarlanir", () => {
   assert.equal(
