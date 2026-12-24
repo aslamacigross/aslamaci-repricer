@@ -958,10 +958,10 @@ export function CostBreakdown({ data, marketplace, notify, onChanged }) {
         <strong>Minimum fiyat hesabı</strong>
         {p.data_status === "SUPPLIER_COST_UNKNOWN" ? (
           <code>Güncel tedarik maliyeti bilinmiyor.</code>
-        ) : p.data_complete === false || !(p.min_price > 0) ? (
-          <code>Güvenli minimum hesaplanamadı.</code>
         ) : cashUnknown ? (
           <code>Nakit ekonomi UNKNOWN; güvenli fiyat doğrulanmadı.</code>
+        ) : p.data_complete === false || !(p.min_price > 0) ? (
+          <code>Güvenli minimum hesaplanamadı.</code>
         ) : cashApplied ? (
           <code>
             Nakit katkı tabanı: {money(p.min_price)} · Hedef kargo:{" "}
