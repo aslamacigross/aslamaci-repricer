@@ -13,6 +13,14 @@ const money = (value) => integerToDecimal(value, 2);
 const toMoneyMinor = (value) => Number(cents(value));
 const fromMoneyMinor = (value) => money(BigInt(value || 0));
 
+// HB SKU rate is net, independent of the listing price. Round net and VAT separately.
+function netHB(input) {
+  return input.marketplace === "HEPSIBURADA" && !input.commissionModel;
+}
+function grossMinor(price, r) {
+  const net = divideRounded(price * r, PERCENT_SCALE);
+  return net + divideRounded(net, 5n);
+}
 function calculateMinimumPrice(input) {
   const commissionRate = rateUnits(input.commissionRate);
   const base =
@@ -23,10 +31,24 @@ function calculateMinimumPrice(input) {
     cents(input.targetProfit);
   const denominator = PERCENT_SCALE - commissionRate;
   if (commissionRate <= 0n || denominator <= 0n || base <= 0n) return 0;
+  if (netHB(input)) {
+    const margin = 5n * PERCENT_SCALE - 6n * commissionRate;
+    if (margin <= 0n) return 0;
+    // The two roundings deviate by at most 1 cent in total (0.5*1.2 + 0.4).
+    // Search only the resulting interval, including the lower endpoint.
+    let candidate = ((base - 1n) * 5n * PERCENT_SCALE + margin - 1n) / margin;
+    while (candidate - grossMinor(candidate, commissionRate) < base)
+      candidate++;
+    return money(candidate);
+  }
   return money(divideRounded(base * PERCENT_SCALE, denominator));
 }
 
 function calculateCommissionAmount(input) {
+  if (netHB(input))
+    return money(
+      grossMinor(cents(input.salePrice), rateUnits(input.commissionRate)),
+    );
   if (input.commissionModel) {
     if (input.commissionModel.version !== "HB_CASH_RUNTIME_V1")
       throw new Error("Unsupported commission model");

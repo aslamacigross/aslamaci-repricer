@@ -941,9 +941,17 @@ export function CostBreakdown({ data, marketplace, notify, onChanged }) {
   const cashCurrent =
     cashApplied &&
     Number(cash.commission?.commissionBase) === Number(p.my_price);
+  const hb = marketplace === "HEPSIBURADA";
+  const priceCents = Math.round(Number(p.my_price) * 100);
+  const netCents = Math.round(
+    (priceCents * Math.round(Number(p.commission_rate) * 10000)) / 1000000,
+  );
+  const taxCents = Math.round(netCents / 5);
   const commissionAmount = cashCurrent
     ? cash.commission.gross
-    : (Number(p.my_price || 0) * Number(p.commission_rate || 0)) / 100;
+    : hb
+      ? (netCents + taxCents) / 100
+      : (Number(p.my_price || 0) * Number(p.commission_rate || 0)) / 100;
   return (
     <div>
       <div className="formula">
@@ -961,10 +969,19 @@ export function CostBreakdown({ data, marketplace, notify, onChanged }) {
           </code>
         ) : (
           <code>
-            ({money(p.calculated_product_cost)} +{" "}
-            {money(p.calculated_shipping_cost)} + {money(p.packaging_cost)} +{" "}
-            {money(p.service_fee)} + {money(p.target_profit)}) / (1 -{" "}
-            {Number(p.commission_rate || 0)}/100) = {money(p.min_price)}
+            {hb ? (
+              <>
+                Net SKU komisyonu {percent(p.commission_rate)}, komisyon KDV’si
+                %20. Minimum {money(p.min_price)}
+              </>
+            ) : (
+              <>
+                ( {money(p.calculated_product_cost)} +{" "}
+                {money(p.calculated_shipping_cost)} + {money(p.packaging_cost)}{" "}
+                + {money(p.service_fee)} + {money(p.target_profit)}) / (1 -{" "}
+                {Number(p.commission_rate || 0)}/100) = {money(p.min_price)}
+              </>
+            )}
           </code>
         )}
       </div>
@@ -998,13 +1015,21 @@ export function CostBreakdown({ data, marketplace, notify, onChanged }) {
           ],
           ["Hizmet bedeli", money(p.service_fee)],
           [
-            cashCurrent
+            cashCurrent || hb
               ? `Brüt komisyon (${percent(p.commission_rate)} + KDV)`
               : `Komisyon (${percent(p.commission_rate)})`,
-            cashUnknown || (cashApplied && !cashCurrent)
+            cashUnknown ||
+            (cashApplied && !cashCurrent) ||
+            (hb && !(Number(p.commission_rate) > 0))
               ? "UNKNOWN"
               : money(commissionAmount),
           ],
+          ...(hb && !cashApplied && !cashUnknown && p.commission_rate > 0
+            ? [
+                ["Net komisyon", money(netCents / 100)],
+                ["Komisyon KDV’si (brüt tutara dahil)", money(taxCents / 100)],
+              ]
+            : []),
           ...(cashCurrent
             ? [
                 [

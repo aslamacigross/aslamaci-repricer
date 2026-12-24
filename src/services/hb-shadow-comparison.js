@@ -44,7 +44,7 @@ async function shadowComparison(service, product, policy) {
     !(price > 0) ||
     price !== Number(product.my_price) ||
     !Number.isFinite(quote.rate) ||
-    quote.quotedPrice !== price ||
+    (quote.quotedPrice != null && quote.quotedPrice !== price) ||
     quote.rate !== Number(product.commission_rate) ||
     quote.source !== "HEPSIBURADA_COMMISSION_API" ||
     quote.requestScope !== "AUTHENTICATED_MERCHANT_GET" ||
@@ -118,7 +118,7 @@ async function shadowComparison(service, product, policy) {
           "NO_ADDITIONAL_DIRECT_DISCOUNT",
           "NO_EXTRA_FEES",
         ],
-        targetRate: "UNVERIFIED",
+        targetRate: quote.rate,
         mode: "SHADOW",
       }
     : unknown;

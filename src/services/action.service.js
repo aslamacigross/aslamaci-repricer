@@ -257,6 +257,7 @@ class ActionService {
         );
       const moneyInput = {
         salePrice: proposedPrice,
+        marketplace: product.marketplace,
         commissionRate: product.commission_rate,
         commissionModel: product.hb_cash_commission,
         otherVerifiedCosts: product.hb_cash_other_costs,
@@ -481,6 +482,7 @@ class ActionService {
       proposal.proposedPrice = Number(locked.proposed_price);
       const moneyInput = {
         salePrice: proposal.proposedPrice,
+        marketplace: product.marketplace,
         commissionRate: product.commission_rate,
         commissionModel: product.hb_cash_commission,
         otherVerifiedCosts: product.hb_cash_other_costs,

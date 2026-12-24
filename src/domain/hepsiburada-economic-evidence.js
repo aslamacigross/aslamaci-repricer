@@ -436,7 +436,7 @@ function economicProfile({
       buyerRevenue: campaign.buyerRevenue,
       hbFundedDiscount: campaign.hbFundedDiscount,
     });
-    if (campaign.sellerFundedDiscount === 0) {
+    {
       try {
         minimum = cashFloorScenario({
           money: { ...money, commissionRate: quote.rate, targetProfit },
@@ -451,15 +451,11 @@ function economicProfile({
           vatRate: contract.vatEvidence.rate,
           roundingProfile: contract.roundingProfile,
         });
-        if (quote.quotedPrice != null && minimum.price !== quote.quotedPrice) {
-          minimum = null;
-          block("minimum", "UNKNOWN", "HB_R3A_TARGET_COMMISSION_UNVERIFIED");
-        }
       } catch (error) {
         if (!error.code) throw error;
         block("minimum", "UNKNOWN", error.code);
       }
-    } else block("minimum", "UNKNOWN", "HB_R3A_TARGET_CAMPAIGN_UNVERIFIED");
+    }
   }
   const coverage = {
     listing:
@@ -519,8 +515,6 @@ function economicProfile({
           ),
         )
       : iso(now);
-  // An unquoted target still blocks the full profile and cache. Only the
-  // observed listing comparison has its own, bounded evidence lifetime.
   const expiresAt = state === "VERIFIED" ? comparisonExpiry : iso(now);
   const profile = {
     version: VERSION,

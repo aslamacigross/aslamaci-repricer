@@ -108,6 +108,7 @@ class PublicationService {
   }
 
   pricingPreview(recipe, context, input = {}) {
+    const marketplace = input.targetMarketplace || context.registry?.code;
     const productCost = fromMoneyMinor(recipe.total_cost_minor);
     const desi = Number(recipe.final_desi || 0);
     const packagingCost = selectPackagingCost(desi, context.packaging);
@@ -140,6 +141,7 @@ class PublicationService {
         carrier,
       });
       minimumPrice = calculateMinimumPrice({
+        marketplace,
         productCost,
         shippingCost,
         packagingCost,
@@ -159,6 +161,7 @@ class PublicationService {
     });
     const proposedPrice = rankRecommendation.proposedPrice;
     const moneyInput = {
+      marketplace,
       salePrice: proposedPrice,
       commissionRate,
       productCost,
@@ -275,7 +278,10 @@ class PublicationService {
     );
     const listingBarcode = identifiers.sellerListingBarcode;
     const attributes = input.attributes || {};
-    const pricing = this.pricingPreview(recipe, context, input);
+    const pricing = this.pricingPreview(recipe, context, {
+      ...input,
+      targetMarketplace,
+    });
     const capability =
       publicationMode === "EXISTING_CATALOG_OFFER"
         ? "supportsExistingCatalogOfferCreate"

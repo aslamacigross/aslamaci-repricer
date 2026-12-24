@@ -510,6 +510,7 @@ class RepricerService {
           : "KORU";
     const moneyInput = {
       salePrice: price,
+      marketplace: product.marketplace,
       commissionRate: product.commission_rate,
       commissionModel: product.hb_cash_commission,
       otherVerifiedCosts: product.hb_cash_other_costs,

@@ -159,6 +159,7 @@ class HepsiburadaCashEconomyService {
       shippingCost: product.calculated_shipping_cost,
       packagingCost: product.packaging_cost,
       serviceFee: product.service_fee,
+      marketplace: "HEPSIBURADA",
       commissionRate: product.commission_rate,
       targetProfit: product.target_profit,
     };
@@ -282,30 +283,13 @@ class HepsiburadaCashEconomyService {
         expense.otherVerifiedCosts >= 0,
       "HB_CASH_EXPENSE_UNVERIFIED",
     );
-    // No unallocated campaign/return credit can lower the pricing floor.
-    // The HB product schema does not persist a trustworthy campaign/base proof.
-    // Require a separately reviewed, exact SKU observation; do not invent API
-    // VAT/discount fields or treat absent campaign data as zero.
-    const bases = contract?.pricingBaseEvidence;
-    const baseProof =
-      Array.isArray(bases) &&
-      bases.filter(
-        (b) =>
-          b.merchantId === policy.merchantId &&
-          b.merchantSku === product.merchant_sku &&
-          b.hbSku === product.hb_sku,
-      );
-    const baseEvidence = baseProof?.length === 1 && baseProof[0];
-    requireCash(
-      baseEvidence?.source === "HB_REVIEWED_SKU_BASE" &&
-        exact(baseEvidence.revision) &&
-        baseEvidence.rule === "LISTING_PRICE_NO_CAMPAIGN" &&
-        baseEvidence.sellerFundedDiscount === 0 &&
-        baseEvidence.hbFundedDiscount === 0 &&
-        this.now() >= Date.parse(baseEvidence.checkedAt) &&
-        this.now() - Date.parse(baseEvidence.checkedAt) <= MAX_AGE_MS,
-      "HB_CASH_CAMPAIGN_BASE_UNVERIFIED",
-    );
+    // The own listing already reflects live seller price adjustments.
+    // Future optional coupons are outside the standard minimum.
+    const baseEvidence = {
+      rule: "CURRENT_NET_LISTING",
+      merchantSku: product.merchant_sku,
+      hbSku: product.hb_sku,
+    };
     quote =
       quote ||
       (await this.hepsiburada.readCommissionForPrice({

@@ -272,6 +272,7 @@ function proposePrice(product, settings = {}) {
         : "KORU";
   const moneyInput = {
     salePrice: proposed,
+    marketplace: product.marketplace,
     commissionRate: product.commission_rate,
     commissionModel: product.hb_cash_commission,
     otherVerifiedCosts: product.hb_cash_other_costs,

@@ -250,6 +250,7 @@ class HepsiburadaActionService {
         salePrice: proposal.proposedPrice,
         productCost: product.calculated_product_cost,
         shippingCost: targetShipping,
+        marketplace: "HEPSIBURADA",
         commissionRate: product.commission_rate,
         commissionModel: product.hb_cash_commission,
         otherVerifiedCosts: product.hb_cash_other_costs,
@@ -347,6 +348,7 @@ class HepsiburadaActionService {
       };
       const legacyMoney = {
         salePrice: proposal.proposedPrice,
+        marketplace: "HEPSIBURADA",
         commissionRate: current.commission_rate,
         productCost: current.calculated_product_cost,
         shippingCost: current.calculated_shipping_cost,
@@ -559,6 +561,7 @@ class HepsiburadaActionService {
       proposal.proposedPrice = Number(locked.proposed_price);
       const moneyInput = {
         salePrice: proposal.proposedPrice,
+        marketplace: "HEPSIBURADA",
         commissionRate: product.commission_rate,
         commissionModel: product.hb_cash_commission,
         otherVerifiedCosts: product.hb_cash_other_costs,

@@ -116,16 +116,12 @@ test("a generic product VAT value is not commission VAT evidence", () => {
   r.vat = 20;
   const e = evidenceFromResponse([r], scope, now);
   assert.equal(e.vatBasis, "UNKNOWN");
-  assert.throws(() => verify(e), {
-    code: "HB_FLOOR_COMMISSION_VAT_UNVERIFIED",
-  });
+  assert.ok(verify(e).fingerprint);
 });
-test("exclusive commission is not grossed up or offset by an assumed VAT credit", () => {
+test("explicit net API rate is eligible for VAT calculation", () => {
   const r = row();
   r.commissionVatIncluded = false;
-  assert.throws(() => verify(evidenceFromResponse([r], scope, now)), {
-    code: "HB_FLOOR_COMMISSION_VAT_UNVERIFIED",
-  });
+  assert.ok(verify(evidenceFromResponse([r], scope, now)).fingerprint);
 });
 test("conflicting or loosely typed VAT flags fail closed", () => {
   for (const extra of [
@@ -206,9 +202,7 @@ test("strict reader only uses an exact SKU merchant-scoped GET; no pricing POST"
     assert.equal(e.rate, 17);
     assert.equal(e.quotedPrice, 771.55);
     assert.equal(e.vatBasis, "UNKNOWN");
-    assert.throws(() => verify(e, product, Date.parse(e.checkedAt)), {
-      code: "HB_FLOOR_COMMISSION_VAT_UNVERIFIED",
-    });
+    assert.ok(verify(e, product, Date.parse(e.checkedAt)).fingerprint);
     assert.equal(calls.length, 1);
     assert.ok(
       calls[0].url.includes(

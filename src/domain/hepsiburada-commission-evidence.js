@@ -105,7 +105,7 @@ function evidenceFromResponse(payload, scope, now = Date.now()) {
     "HB_FLOOR_COMMISSION_VAT_UNVERIFIED",
   );
   // The authenticated listing-commission row may quote the current listing price.
-  // This observation gives no evidence about the rate at a different price.
+  // The SKU rate also applies at candidate prices.
   const quotedPrice = Number(row.price);
   const vatBasis = flags.length
     ? flags[0]
@@ -164,12 +164,9 @@ function verifyCommissionEvidence(
       evidence.rate === Number(product.commission_rate),
     "HB_FLOOR_COMMISSION_CHANGED",
   );
-  // Existing pricing deducts commission as a single percentage. Accept only
-  // explicitly VAT-inclusive evidence compatible with that unchanged model.
-  // Exclusive/unknown rates need a separate accounting reconciliation, NOT an
-  // assumed VAT credit, extra fee, or a category-rule fallback.
+  // Explicitly gross sources remain gross. The merchant API defaults to net.
   requireEvidence(
-    evidence.vatBasis === "INCLUDED",
+    ["EXCLUDED", "UNKNOWN", "INCLUDED"].includes(evidence.vatBasis),
     "HB_FLOOR_COMMISSION_VAT_UNVERIFIED",
   );
   const content = {

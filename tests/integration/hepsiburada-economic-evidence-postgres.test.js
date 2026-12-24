@@ -318,7 +318,7 @@ test(
 );
 
 test(
-  "a rate quoted for the current listing cannot establish a different-price commission rate",
+  "current SKU net rate applies to the floor but a conflicting current listing is rejected",
   pg,
   async () => {
     const providerQuote = quote;
@@ -336,20 +336,12 @@ test(
     quote = () => ({ ...providerQuote(), quotedPrice: 729.99 });
     const [observed] = await service().collect([scope]);
     assert.equal(observed.comparison.contribution, 18.68);
-    assert.equal(observed.comparison.minimum, null);
+    assert.ok(observed.comparison.minimum);
     assert.equal(observed.currentPrice.cashContribution, 18.68);
     assert.equal(observed.currentPrice.contributionAtQuotedRate, 43.5);
     assert.equal(observed.currentPrice.pricingAuthorized, false);
-    assert.equal(observed.expiresAt, observed.checkedAt);
-    assert.ok(
-      Date.parse(observed.currentPrice.expiresAt) >
-        Date.parse(observed.checkedAt),
-    );
-    assert.ok(
-      observed.blockers.some(
-        (b) => b.code === "HB_R3A_TARGET_COMMISSION_UNVERIFIED",
-      ),
-    );
+    assert.ok(Date.parse(observed.expiresAt) > Date.parse(observed.checkedAt));
+    assert.deepEqual(observed.blockers, []);
     assert.equal(observed.pricingAuthorized, false);
   },
 );
