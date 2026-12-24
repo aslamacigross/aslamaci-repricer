@@ -951,13 +951,15 @@ export function CostBreakdown({ data, marketplace, notify, onChanged }) {
     ? cash.commission.gross
     : hb
       ? (netCents + taxCents) / 100
-      : (Number(p.my_price || 0) * Number(p.commission_rate || 0)) / 100;
+      : netCents / 100;
   return (
     <div>
       <div className="formula">
         <strong>Minimum fiyat hesabı</strong>
         {p.data_status === "SUPPLIER_COST_UNKNOWN" ? (
           <code>Güncel tedarik maliyeti bilinmiyor.</code>
+        ) : p.data_complete === false || !(p.min_price > 0) ? (
+          <code>Güvenli minimum hesaplanamadı.</code>
         ) : cashUnknown ? (
           <code>Nakit ekonomi UNKNOWN; güvenli fiyat doğrulanmadı.</code>
         ) : cashApplied ? (
@@ -976,10 +978,12 @@ export function CostBreakdown({ data, marketplace, notify, onChanged }) {
               </>
             ) : (
               <>
-                ( {money(p.calculated_product_cost)} +{" "}
-                {money(p.calculated_shipping_cost)} + {money(p.packaging_cost)}{" "}
-                + {money(p.service_fee)} + {money(p.target_profit)}) / (1 -{" "}
-                {Number(p.commission_rate || 0)}/100) = {money(p.min_price)}
+                İlk güvenli fiyat {money(p.min_price)}. Kargo her adayın kendi
+                fiyat aralığı ve desisiyle hesaplanır.
+                {p.my_price >= Number(p.min_price) &&
+                  p.calculated_net_profit != null &&
+                  Number(p.calculated_net_profit) < Number(p.target_profit) &&
+                  " Mevcut fiyatta hedef katkı sağlanmıyor."}
               </>
             )}
           </code>
@@ -1008,7 +1012,12 @@ export function CostBreakdown({ data, marketplace, notify, onChanged }) {
               ? "Bilinmiyor"
               : money(p.calculated_product_cost),
           ],
-          ["Kargo (KDV dahil)", money(p.calculated_shipping_cost)],
+          [
+            "Mevcut fiyatta kargo (KDV dahil)",
+            p.calculated_shipping_cost > 0
+              ? money(p.calculated_shipping_cost)
+              : "Bilinmiyor",
+          ],
           [
             "Ambalaj",
             `${money(p.packaging_cost)} · ${p.packaging_profile_name || "Eski desi kuralı"}`,

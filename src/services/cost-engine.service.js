@@ -156,7 +156,10 @@ class CostEngineService {
           (1-p.commission_rate*0.012) AS margin, p.commission_rate AS sku_rate
         FROM calculated c JOIN products p USING(marketplace,barcode)
       ), priced AS (
-        SELECT e.*,CASE WHEN hb AND sku_rate>0 AND margin>0 THEN (
+        SELECT e.*,CASE WHEN supplier_cost_unknown OR mapping_count=0 OR incomplete_cost_count>0
+          OR orphan_count>0 OR product_cost<=0 OR total_desi<=0 OR standard_shipping<=0
+          OR NOT packaging_rule_found OR packaging_cost<0 THEN NULL
+          WHEN hb AND sku_rate>0 AND margin>0 THEN (
           SELECT MIN(price) FROM (
            SELECT price,ROUND(price*sku_rate/100,2) AS fee
            FROM generate_series(CEIL((required-0.01)*100/margin)/100,
@@ -183,8 +186,8 @@ class CostEngineService {
         calculated_total_cost=CASE WHEN NOT c.supplier_cost_unknown THEN c.product_cost+c.shipping_cost+c.packaging_cost+COALESCE(p.service_fee,$2)+COALESCE(p.target_profit,0) END,
         calculated_min_price=CASE WHEN c.supplier_cost_unknown THEN NULL ELSE c.cash_minimum END,
         min_price=CASE WHEN c.supplier_cost_unknown THEN NULL ELSE c.cash_minimum END,
-        calculated_net_profit=CASE WHEN c.supplier_cost_unknown THEN NULL WHEN p.commission_rate>0 THEN ROUND(p.my_price-(CASE WHEN c.hb THEN c.net+ROUND(c.net*0.20,2) ELSE c.net END)-c.product_cost-c.shipping_cost-c.packaging_cost-COALESCE(p.service_fee,$2),2) ELSE 0 END,
-        calculated_net_margin=CASE WHEN c.supplier_cost_unknown THEN NULL WHEN p.my_price>0 AND p.commission_rate>0 THEN ROUND(((p.my_price-(CASE WHEN c.hb THEN c.net+ROUND(c.net*0.20,2) ELSE c.net END)-c.product_cost-c.shipping_cost-c.packaging_cost-COALESCE(p.service_fee,$2))/p.my_price)*100,2) ELSE 0 END,
+        calculated_net_profit=CASE WHEN c.cash_minimum IS NULL OR p.my_price IS NULL THEN NULL WHEN p.commission_rate>0 THEN ROUND(p.my_price-(CASE WHEN c.hb THEN c.net+ROUND(c.net*0.20,2) ELSE c.net END)-c.product_cost-c.shipping_cost-c.packaging_cost-COALESCE(p.service_fee,$2),2) ELSE 0 END,
+        calculated_net_margin=CASE WHEN c.cash_minimum IS NULL OR p.my_price IS NULL THEN NULL WHEN p.my_price>0 AND p.commission_rate>0 THEN ROUND(((p.my_price-(CASE WHEN c.hb THEN c.net+ROUND(c.net*0.20,2) ELSE c.net END)-c.product_cost-c.shipping_cost-c.packaging_cost-COALESCE(p.service_fee,$2))/p.my_price)*100,2) ELSE 0 END,
         needs_cost_mapping=(c.mapping_count=0 OR c.product_cost<=0 OR c.orphan_count>0 OR c.incomplete_cost_count>0),
         data_complete=(NOT c.supplier_cost_unknown AND c.product_cost>0 AND c.total_desi>0 AND c.shipping_cost>0 AND c.packaging_rule_found AND COALESCE(p.service_fee,$2)>=0 AND p.commission_rate>0 AND (c.cash_minimum>0 AND c.cash_minimum IS NOT NULL) AND c.orphan_count=0 AND c.incomplete_cost_count=0 AND c.mapping_count>0),
         data_status=CASE

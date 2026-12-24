@@ -94,8 +94,37 @@ describe("Products maliyet yönetimi", () => {
 
     expect(screen.getByText("Komisyon (%19)")).toBeVisible();
     expect(screen.getByText("₺170,43")).toBeVisible();
-    expect(screen.getByText(/= ₺475,96/)).toBeVisible();
+    expect(screen.getByText(/İlk güvenli fiyat ₺475,96/)).toBeVisible();
     expect(baseBreakdownData.product.calculated_net_profit).toBe(381.04);
+  });
+
+  test("Tablo 2 üst sınırı aşılınca taban üstünde bile katkı açığını gösterir", () => {
+    render(
+      <CostBreakdown
+        marketplace="TRENDYOL"
+        notify={vi.fn()}
+        onChanged={vi.fn()}
+        data={{
+          ...baseBreakdownData,
+          product: {
+            ...baseBreakdownData.product,
+            my_price: 350,
+            min_price: 348.78,
+            target_profit: 50,
+            calculated_net_profit: 25.5,
+            calculated_shipping_cost: 120,
+            calculated_product_cost: 120,
+            commission_rate: 17,
+            packaging_cost: 15,
+            service_fee: 10,
+          },
+        }}
+      />,
+    );
+    expect(
+      screen.getByText(/Mevcut fiyatta hedef katkı sağlanmıyor/),
+    ).toBeVisible();
+    expect(screen.getByText(/İlk güvenli fiyat ₺348,78/)).toBeVisible();
   });
 
   test("product drawer komisyon oranını hard-code etmez", () => {

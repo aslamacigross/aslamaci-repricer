@@ -72,6 +72,23 @@ test("SQL materialization matches SKU pricing at every step and for fractional r
         assert.equal(+row.min_price, calculateMinimumPrice(x));
         assert.equal(+row.calculated_net_profit, calculateNetProfit(x));
       }
+      await db.query(
+        "DELETE FROM shipping_costs WHERE marketplace=$1 AND desi_kg=1",
+        [m],
+      );
+      await engine.recalculate(null, db, m);
+      const incomplete = (
+        await db.query(
+          "SELECT * FROM products WHERE marketplace=$1 AND desi=1",
+          [m],
+        )
+      ).rows;
+      assert.equal(incomplete.length, 40);
+      for (const v of incomplete) {
+        assert.equal(v.data_complete, false);
+        assert.equal(v.min_price, null);
+        assert.equal(v.calculated_net_profit, null);
+      }
       await db.query("DROP TABLE inputs");
     }
   } finally {
