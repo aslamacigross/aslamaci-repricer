@@ -2333,7 +2333,8 @@ function normalizeCommissionRows(payload) {
       ])
       .find((value) => Number.isFinite(Number(value)));
     if (!identifier || rate === undefined) return false;
-    const key = `${String(identifier).trim().toUpperCase()}:${Number(rate)}`;
+    // Collapse exact repeats only. Identity, aliases and VAT flags are evidence.
+    const key = JSON.stringify(normalized);
     if (seen.has(key)) return true;
     seen.add(key);
     rows.push(normalized);

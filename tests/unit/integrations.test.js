@@ -1168,7 +1168,10 @@ test("HB sync isolates merchant and SKU rates, never falls back to a stale rate 
     hepsiburada: {
       configured: () => true,
       fetchAllListings: async () =>
-        [1, 2, 3, 4, 5].map((n) => ({
+        Array.from({ length: 11 }, (_, i) => i + 1).map((n) => ({
+          ...(n === 6
+            ? { commissionRate: 20.4, commissionVatIncluded: true }
+            : {}),
           merchantSku: "M" + n,
           hbSku: "H" + n,
           price: 260,
@@ -1181,6 +1184,11 @@ test("HB sync isolates merchant and SKU rates, never falls back to a stale rate 
         { sku: "H3", commissionRate: 22 },
         { sku: "H3", commissionRate: 18 },
         { merchantSku: "M4", commissionRate: 0 },
+        { sku: "H7", commission: { rate: 13, vatIncluded: false } },
+        { sku: "H8", rate: 15, commissionRate: 22 },
+        { sku: "H999", merchantSku: "M9", commissionRate: 17 },
+        { sku: "H10", commissionRate: 15, commission: { vatIncluded: true } },
+        { sku: "H11", commissionRate: true },
       ],
     },
     db: {
@@ -1194,5 +1202,17 @@ test("HB sync isolates merchant and SKU rates, never falls back to a stale rate 
     },
   });
   await sync.hepsiburadaProducts();
-  assert.deepEqual(saved, [13, null, null, null, null]);
+  assert.deepEqual(saved, [
+    13,
+    null,
+    null,
+    null,
+    null,
+    null,
+    13,
+    null,
+    null,
+    null,
+    null,
+  ]);
 });

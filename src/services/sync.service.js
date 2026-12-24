@@ -259,9 +259,7 @@ function skuRates(rows) {
     }
   }
   return (listing) => {
-    const merchant = String(
-      listing.merchantSku ?? listing.merchantSKU ?? "",
-    ).trim();
+    const merchant = hepsiburadaListingBarcode(listing);
     const hb = hepsiburadaListingHbSku(listing);
     const found = new Set([
       ...(index.get(merchant) || []),
@@ -276,8 +274,13 @@ function skuRates(rows) {
           .slice(0, 4)
           .some((x) => x != null && String(x).trim() !== merchant) ||
         keys.slice(7, 12).some((x) => x != null && String(x).trim() !== hb) ||
-        row.commissionVatIncluded === true ||
-        row.commissionRateIncludesVat === true
+        (hasText(row.sku) &&
+          ![hb, merchant].includes(String(row.sku).trim())) ||
+        [row.merchantId, row.sellerId].some(
+          (id) =>
+            hasText(id) &&
+            merchantId(id) !== merchantId(env.hepsiburadaMerchantId),
+        )
       )
         return null;
       rates.add(commissionRateValue(row));
@@ -286,26 +289,41 @@ function skuRates(rows) {
   };
 }
 function commissionRateValue(source) {
-  const value = Number(
-    firstValue(
-      source || {},
-      [
-        "commissionRate",
-        "commissionrate",
-        "commission_rate",
-        "commission",
-        "rate",
-        "commission.rate",
-        "commission.value",
-        "commission.percentage",
-        "commissionRate.value",
-        "commissionPercentage",
-        "commissionPercent",
-      ],
-      null,
-    ),
-  );
-  return Number.isFinite(value) && value > 0 && value < 100 ? value : null;
+  // Stored HB percentages are net. Never route a gross/ambiguous signal
+  // through this field, including the fallback on an authenticated listing.
+  if (
+    [
+      source.commissionRateIncludesVat,
+      source.commissionVatIncluded,
+      source.commission?.vatIncluded,
+    ].some((flag) => flag != null && flag !== false)
+  )
+    return null;
+  const values = [
+    source.commissionRate,
+    source.commissionrate,
+    source.commission_rate,
+    source.commission,
+    source.rate,
+    source.commission?.rate,
+    source.commission?.value,
+    source.commission?.percentage,
+    source.commissionRate?.value,
+    source.commissionPercentage,
+    source.commissionPercent,
+  ].filter((v) => v != null && typeof v !== "object" && v !== "");
+  const value = Number(values[0]);
+  if (
+    !Number.isFinite(value) ||
+    value <= 0 ||
+    value >= 100 ||
+    !values.every(
+      (v) =>
+        (typeof v === "number" || typeof v === "string") && Number(v) === value,
+    )
+  )
+    return null;
+  return value;
 }
 
 function hepsiburadaListingPrice(listing) {

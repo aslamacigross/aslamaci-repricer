@@ -377,6 +377,17 @@ describe("Hepsiburada API runtime configuration", () => {
     }
   });
 
+  test("same SKU and rate cannot hide a contradictory VAT flag or identity", () => {
+    const row = { merchantSku: "M", sku: "H", commissionRate: 17 };
+    const rows = normalizeCommissionRows([
+      row,
+      { ...row },
+      { ...row, commissionVatIncluded: true },
+      { ...row, sku: "OTHER" },
+    ]);
+    assert.equal(rows.length, 3);
+  });
+
   test("komisyon cevabinin yaygin zarflarini normalize eder", () => {
     assert.equal(
       normalizeCommissionRows({ data: { items: [{ sku: "A", rate: 12 }] } })[0]
