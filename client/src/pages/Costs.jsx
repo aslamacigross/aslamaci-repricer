@@ -2485,8 +2485,8 @@ function Shipping({
           ) : (
             <p>
               {pagination.total > 0
-                ? "13 Temmuz 2026 tarihli kaynak tarifeden aktarılmıştır. Hesaplamada KDV dahil desi tarifesi ve ambalaj kuralları kullanılır."
-                : "Henüz Hepsiburada tarifesi yüklenmemiş. Paketli 13 Temmuz 2026 tarifesini güvenli biçimde içe aktarabilirsiniz."}
+                ? "Paketli kaynak 1 Aralık 2026 tarihlidir. Hesaplamada KDV dahil desi tarifesi ve ambalaj kuralları kullanılır."
+                : "Henüz Hepsiburada tarifesi yüklenmemiş. Paketli 1 Aralık 2026 tarifesini güvenli biçimde içe aktarabilirsiniz."}
             </p>
           )}
         </div>

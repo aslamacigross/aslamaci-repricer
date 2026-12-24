@@ -630,7 +630,7 @@ function costsRoutes({
         req,
         "HEPSIBURADA_SHIPPING_IMPORTED",
         "shipping_tariff",
-        "2026-07-13",
+        data.metadata?.sourceVersion,
         null,
         data,
       );

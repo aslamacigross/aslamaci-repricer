@@ -3,7 +3,7 @@ const path = require("path");
 
 const HEPSIBURADA_TARIFF_PATH = path.resolve(
   __dirname,
-  "../../data/hepsiburada-shipping-2026-07-13.json",
+  "../../data/hepsiburada-shipping-2026-12-01.json",
 );
 
 class ShippingTariffService {
@@ -57,9 +57,10 @@ class ShippingTariffService {
           },
         };
       }
-      await client.query(
-        "DELETE FROM shipping_costs WHERE marketplace='HEPSIBURADA'",
-      );
+      // An existing installation must transition with a reviewed tariff manifest.
+      // A scheduler retry or a conflicting historical rate must not replace it.
+      if (actualRateCount && !previous.rowCount)
+        throw new Error("Tarife değişimi kontrollü aktarım gerektiriyor");
       const rates = [];
       for (const row of tariff.rows) {
         const desi = Number(row[0]);
@@ -86,7 +87,9 @@ class ShippingTariffService {
            cost_ex_vat=EXCLUDED.cost_ex_vat,
            cost_inc_vat=EXCLUDED.cost_inc_vat,
            vat_rate=EXCLUDED.vat_rate,
-           updated_at=NOW()`,
+           updated_at=NOW()
+           WHERE (shipping_costs.cost_ex_vat,shipping_costs.cost_inc_vat,shipping_costs.vat_rate)
+           IS DISTINCT FROM (EXCLUDED.cost_ex_vat,EXCLUDED.cost_inc_vat,EXCLUDED.vat_rate)`,
         [
           rates.map((rate) => rate.desi),
           rates.map((rate) => rate.carrier),
