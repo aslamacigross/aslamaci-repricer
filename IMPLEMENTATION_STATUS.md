@@ -1,14 +1,14 @@
 # Implementation Status
 
-Son güncelleme: 2026-12-20 (Europe/Istanbul)
+Son güncelleme: 2026-12-25 (Europe/Istanbul)
 
-## ERP 3.0 Release Train — 6 Aralık 2026
+## ERP 3.0 Release Train — 25 Aralık 2026
 
 Canlı canonical, Railway `preview-v2` ve GitHub `release/preview-v2-r1`.
-Exact SHA `d333b087e4e518ff3a9228d0af0ab0f4d3541176`, Railway deployment
-`402329a0-ff12-4ddd-94bb-661fd260f05e`. Ayrı Railway `production` ortamı
+Exact SHA `5274d096e6e300695da3062e57d5b9effd62265e`, Railway deployment
+`390a009b-f936-42c9-a4eb-769808092bb2`. Ayrı Railway `production` ortamı
 `release/production` ve `d1e30d13c21f4e8504601b99fcf909b23fd55295` üzerinde.
-Canlı sıra R1 → R2A → R2B → R4A → birleşik R3A + R4D → açık R3B/C ve R4B/C → R5 → R6.
+Canlı sıra R1 → R2A → R2B → R4A → birleşik R3A + R4D → R4B ve R4C tanı → Gratis 045 → katalog geneli üyelik ve açık aksiyon görünümü → A2.
 Lokal hazırlık bağımsız yürüyebilir.
 
 | Sıra | Tamamlanma kriteri | Kod | Test | Canlı | Bağımlılık / bloker | Sonraki aksiyon |
@@ -17,16 +17,144 @@ Lokal hazırlık bağımsız yürüyebilir.
 | R2A Single Migrator | Tek migration aktörü ve R1 uyumluluğu | Exact `e8f447f` | Gerçek PG 239, backend 1019, frontend 101 ve canlı kabul geçti | **LIVE ACCEPTED** | R2A kabulünde 042/44 ve sıfır pending. Eski R1 kaldırıldı | R2B yayını tamamlandı |
 | R2B HB 044 | Tek aktörle kontrollü 044/45, nullable şema, CASH OFF | Exact `3a43bd8` | Önceki 244 PG / 1023 backend / 101 frontend ve hedefli 6 + 5 korundu. Canlı şema ve UI doğrulandı | **LIVE ACCEPTED** | 044/45, sıfır pending, CASH OFF, AES-256 yedek, gate açık, TY/HB doğal job başarılı | R4A yayını tamamlandı |
 | R4A HB 429 backpressure | Merchant kapasitesi, güvenli bekleme ve yeniden doğrulama | Exact `03bda1e` | Gerçek PG 225, odaklı backend 52, frontend 57 ve lint/build geçti | **LIVE ACCEPTED** | 044/45, sıfır pending, gate açık, beş doğal HB upload ve listing doğrulandı, yeni UNKNOWN/audit debt yok | R3A Economic Evidence Engine ve yedek maliyeti değerlendirmesi |
-| R3A HB ekonomik kanıt | Exact SKU kanıtı, süreli profil, güvenli cache ve nakit katkı karşılaştırması | R3A `0e486dc` birleşik adayın ancestry’sinde | Gerçek PG, odaklı backend ve OFF regresyonları geçti | **CANLI**, CASH OFF | Altı SKU için mevcut fiyat komisyonu doğrulandı. Pilot için komisyon KDV/avantaj koşulları, kampanya/matrah, gider ve alınabilir miktar kanıtı açık | [Kanıtı tamamla ve ayrı R3B SHADOW onayı al](docs/hepsiburada-economic-evidence.md) |
-| R3B SHADOW / R3C ENFORCE | Doğrulanmış pilot kanıtı ve ayrı aktivasyon kabulü | Açık | Daycare mevcut fiyat 668,99 TL, authenticated komisyon %17 | Kapalı | Merchant KDV, matrah ve finansman kapsamı açık. Hedef oranı R3C için ayrı | Normal kargo tarifesi. Geçici HepsiJET muafiyeti fiyat kuralına veya pilot kapısına girmez |
+| R3A HB ekonomik kanıt | Güncel kimlik, kanıt ve izole kıyas | 0e486dc birleşik sürümde | Kabul edildi | **CANLI**, CASH OFF | HB API komisyonu kullanıcı politikasında net. KDV bir kez | R3B ve C kapsamları ayrı |
+| Ekonomi | TY Tablo 2, HB güncel standart, eski onay güvenliği | 84f78ea geri çekildi | Yerel doğrulama | A2 eski model | Canlı uygulama yetkisi yok | 02.45 ve 02.54 yalnız A2 salt okunur kabul |
+| P0 eski minimum onayı | Önceki artış hedefi yeni tabanın altında uygulanmamalı | Bağımsız 2413e4f, birleşik a1a5e32 | PG ve mock 175/175 ve 213/213 | **YEREL, YAYIN YETKİSİ YOK** | A2 ve ekonomik adayda tekrar üretildi. Devirde boş kuyruk gelecekteki değişimleri kapsamaz | Ekonomi kabulü sonrası önce bu riski ve 26 ürünü değerlendir |
 | R4D Scheduler Idempotency Fix | Tamamlanmış karar tekrar apply listesine girmez. Yeni karar, açık aksiyon ve executor güvenliği korunur | Lokal `3690708`, R3A ile birleşik aday | Gerçek PG 251, backend 115, lint ve build geçti | **CANLI**, 24 saat doğal kabul PASS | İlk 24 saat 592/592 TY ve 126/126 HB, DUPLICATE_APPLY sıfır | [Kabul planı](docs/r4d-scheduler-idempotency.md) |
-| R4B fiyat uyumu | Dış fiyat değişikliğinden sonra yalnız etkilenen AUTO SKU değerlendirilir | Lokal bba75ae | Yeniden inceleme ve gerçek PG lifecycle 88/88 | Bekliyor | Güncel Buybox doğal akışla yenilenir | Şemasız exact adayda, ayrı yayın onayı bekliyor |
-| Günlük düşüş | %0 kapalı, pozitif değer otomatik günlük alt fiyat sınırı | Lokal f29dbc3 | Odaklı backend 104/104 | Canlı ayar korunuyor | Global tek işlem %0 ve ayrı günlük %100 aynı kayıt işleminden geliyor | Açık kullanıcı tercihi %0. Canlı ayar değişikliği ayrı onay |
-| R4C tarihsel recovery | Exact ticket ve makbuz kanıtı, SKU izolasyonu | Lokal 915dd88, terminal mutasyon kapalı | Recovery ve lifecycle 121/121 | Bekliyor | 75 UNKNOWN korunuyor. Sağlayıcı tarafında eski POST sonucu kanıtlanmadan kapanış uygulanamaz | Salt okunur tanı exact şemasız adayda, gerçek recovery ayrı açık |
-| R5A Gratis | Nullable kimlik ve kanıtlı üyelik maliyeti | Lokal bdd6203, 045 adayı | 044→045 PG, lock/rollback ve NULL mapping geçti | Bekliyor | Eski verifier 045 defterine dönemez. Platinum+ doğrulandı, yetkili güncel teklif kapsamı izleniyor | 045 uyumlu bridge 3fc6dd2 ve taze üyelik kanıtı d26e2e5 lokal. Son canonical ile birleşik kabul ve ayrı migration onayı gerekli |
-| R5B Finance | Sipariş bazında aynı kapsam ve gerçekleşmiş/tahmini ayrımı | Lokal fdd5263 | Odaklı backend 20/20, gerçek PG çoklu satır/iade/fatura | Bekliyor | Nihai sipariş gider, mahsup, ambalaj ve iade dağıtımı kanıtı açık | Şemasız exact adaya dahil. Gerçekleşmiş katkı tam gider kanıtı yokken PARTIAL/UNKNOWN |
-| R5 Rossmann / Repricer V3 | İzinli Rossmann erişimi ve V3 kabulü | Bağımsız kapanış işleri açık | Birleşik kabul açık | Bekliyor | İzin ve güvenlik kanıtı | Her paketi ayrı doğrula |
-| R6 ERP 3.0 kabulü | Birleşik sistem kabulü, Railway maliyeti, performans, storage, günlük şifreli yedek ve geri dönüş kanıtı, sürüm yayını | Kapanış adayı bekliyor | Uçtan uca kabul açık | Bekliyor | R1–R5 ve kalıcı günlük yedek otomasyonu | Birleşik sürüm adayını doğrula, onayla ve yayınla |
+| R4B fiyat uyumu | Dış fiyat değişikliğinden sonra yalnız etkilenen AUTO SKU değerlendirilir | Exact birleşik `d333b08` | Gerçek PG lifecycle ve birleşik regresyon geçti | **CANLI** | Güncel Buybox doğal akışla yenilenir | Şemasız yayın kabulü tamamlandı |
+| Günlük düşüş | %0 kapalı, pozitif değer otomatik günlük alt fiyat sınırı | Lokal f29dbc3 | Odaklı backend 104/104 | **CANLI**, günlük %0 | Genel tek işlem %0 aynen korundu | Audit `6127406`, API ve DB doğrulandı |
+| R4C tarihsel recovery | Güncel karar, ayrı sahiplik ve geç fiyat kontrolü | 8f66970 üzerine yerel 9b6e6bb | 986ec4c PG dahil 588/588, son hedefli 177/177 | Kapalı | 76 korunuyor, ilk kesitte 31 koşullu aday, 1 eski geri dönüş sahipliği | Yeni yayın ve etkinleştirme ayrı karardır |
+| Rakipten bağımsız taban | Yalnız AUTO ve doğrulanmış kendi ilanı için minimuma yükseliş | eb3c8d0 | 0db9d2e PG dahil 570/570, son hedefli 159/159 | Yerel | İlk kesitte HB için iki ek aday | Mevcut ekonomik yayına dahil edilmez |
+| R5A Gratis | Katalog ve geçerli üyelik maliyetinin mevcut reçeteye aktarımı | A2 önceki fbf4245 davranışını korur, 045 uyumlu forward a9b87a7 | Doğal #377502 SUCCESS. 13.010 tarama, 10.560 indirimli teklif, 101/101 maliyet ve taban farkı | **KATALOG VE ÜYELİK DOĞRULANDI** | 10216718 1.300/780 TL eşlenmemiş. Ayrı 10216716 eşlenmiş. 2.442 Kart eşit fiyat. İki tarihsel mapping kapalı | NULL kimlik ve daha ucuz Kart örneği doğalda oluşmadı |
+| R5B Finance | ERP 3.0 kapanış kapsamı dışında | Canlı orderID `fdd5263` ve lokal `1ee605c` korunur | Önceki kanıt korunur | **DEFERRED BY USER** | Kullanıcı aylık kârlılığı ERP dışında yürütüyor | Kullanıcı açıkça yeniden talep ederse ele al |
+| R5 Rossmann / Repricer V3 | İzinli erişim ve güvenli optimizasyon | Yerel adaptif C fe5d3d2 | 633/633 ve son hedefli 121/121 | V3 kapalı | Rossmann izinli kaynak bekliyor | Rank-1 TY 208→172 hedef. Canlı kazanç iddiası yok |
+| R6 ERP 3.0 kabulü | Performans, veri güvenliği, depolama, yedek otomasyonu ve geri dönüş, final sistem kabulü | Telemetri korundu | Uçtan uca kabul açık | Bekliyor | Finance ve tasarruf tutarı kapanış kriteri değil | Günlük artımlı ve haftalık bağımsız AES-256 adayını kontrollü doğrula |
+| A2 ayar ve performans | Açık 0 değerleri ve doğal çalışma | 5274d09 | İlk kabul geçti | Gate son okuma açık | 1.886 ayar, 48 MANUAL, 4 pasif ve 5 yeni ürün kontrolü | 02.54 TSİ itibarıyla 24 saatlik kabul |
+| Tek seferlik desi | Fiziksel birim, bağlı reçete ve taşıyıcı kapsamı | 91b90c5 aracı, yeni manifest d9b3b46 | PG18 ileri/tekrar/geri/tekrar 11/0/11/0 | Uygulanmadı | 20 aralıkta veri var, 657 kod, 11 öneri, 44 bağlantı | D ekonomisinde 6 yeni taban riski. Yalnız ayrı onayla |
+
+## Tarihsel durum — 25 Aralık 2026 · iptal edilen yayın hazırlığı
+
+**01.13 TSİ öncelik güncellemesi.** Fiyat güvenliği P0. O saatte yetkili olan 84f78ea için izin daha sonra geri çekildi. Taban değişimi sonrası eski artışın gönderilmesini önleyen bağımsız yerel aday 2413e4f, mevcut 9b6e6bb ile FF uyumlu yeni birleşim a1a5e32. Taban ve Recovery aktivasyonu yok. Ekonomik yayından sonra katalog yeniden okunacak. 25 Aralık 00.37 kesitindeki 26 negatif katkılı üründen başlangıçta 11 açık işlem, 1 BUYBOX_MISSING, 14 başka önizleme engeli olmayan kayıt vardı. 01.13.19 kontrolünde dokuz TY işlemi A2 altında SUCCESS ve makbuzlu, ikisi tarihsel UNKNOWN. Bu kontrol ekonomik sürümün canlı sonucu değildir. 350, 17 ve 26 ürün grupları ayrı izlenir.
+
+Saat 00.37 TSİ kesitiyle 1.938 aktif ürün, 1.490 hesaplanabilir. Ekonomik aday ile 356 taban altı, 26 negatif katkı. 24 Aralık'taki sabit gruplar 345/350 ve 17/17. Bunlar yerel hesaplamadır. Uygulama ve sonraki gerçek ilan doğrulaması ayrı izlenir. Kanıt dizini evidence/erp30-next-release/economy-floor/portable. A2 gözlemi sürerken canlı yazım yapılmadı. Recovery, taban istisnası, V3 ve tek seferlik desi yetki dışı.
+
+## Tarihsel durum — 24 Aralık 2026 03.27 TSİ
+
+A2 SUCCESS, 045/46, pending 0. Gate 215,876 saniye kapalı kaldı. Açılış sonrası 14 TY ve 3 HB doğal iş başarılı. 572 yeni TY makbuzu, 556 doğrulama, 16 bekleyen. HB fiyat gönderimi gözlenmedi. Yeni UNKNOWN, makbuz açığı veya audit borcu gözlenmedi. %0 genel ve günlük yüzde ayarları aynı. Yalnız onaylı ayar listesi ve preview-v2 değişti. Yedek tekrarlanmadı.
+
+Canlı ve yerel model ayrı. 02.56.58 TSİ kesitinde 1.939 aktif ürün, 1.493 tam ekonomi. Mevcut 9 taban altı, yeni yerel ekonomiyle 350. Negatif katkı 1→17. Öncelik desteksiz normal kargo ve HB KDV hesabının kontrollü yayın kararıdır. Recovery, V3 ve tek seferlik desi canlıda açılmadı. Kalıcı kanıt dizini evidence/erp30-next-release/a2-live/portable. Karar kaydı 7259c4c. Finance DEFERRED BY USER. Sonraki sürümler başlatılmadı.
+
+## Tarihsel durum — 24 Aralık 2026 01.56 TSİ
+
+Kalıcılık ve kapsam kararı a967682. Güncel yerel kanıt dizini evidence/erp30-next-release/adaptive-train/portable. GitHub ve preview-v2 fbf4245, 045/46. Gate açık ve ticket 0. Kullanıcı ayarları değiştirilmedi. 76 tarihsel UNKNOWN, 64 aktif AUTO ve 32 açık işlem engeli. Eşit hedef tek başına veto oluşturmaz. Yeni bağımsız karar için gerçek sahiplik ve güncel ekonomik kontroller gerekir. Altı HB ürünü için yeniden hesaplanan tabanlar aynı SKU güncel net oranına dayanır.
+
+HB son 24 saatte 124 işte 0, gerçek 48 saatte 249 işte 9 deneme. Son aktif AUTO kesitinde 516 koru, 96 engellenen hareket. Genel dispatch arızası kanıtlanmadı. A ve A2 yerelde aynı çıktıyla 100 satırlı Buybox zincirinde 105 → 6 SQL, Products sayfasında 1.296 → 50 son aksiyon araması. Son iki Gratis doğrulaması tamam, ilgili 37/37 TY SUCCESS. NULL ve daha ucuz Kart doğal örnekleri beklemede. 10216716 ve 10216718 ayrıdır.
+
+Önerilen ilk aday 5274d096e6e300695da3062e57d5b9effd62265e, mevcut kapalı ekonomik modlarla. Sadece performans ve limit için 03c85db6adf1b09c6c2621d78acbc0a6c9a7ab23. R3B tekil kıyas, B bağımsız recovery, R3C ve D canlı aktivasyon yetkisi yok. Canlı desi değişmedi. Yeni tek seferlik manifest 5faa99eaaa4492bf59da8fa41fa07da6bd14ec1a46a8fcd0f9f8f517f2869b71. R6 kabulünden sonra 3.1 öncesi salt okunur UI ve Cost Code incelemesi, Excel kararları ve snapshot koruması korunur.
+
+## Tarihsel durum — 24 Aralık 2026 00.40 TSİ
+
+Canlı sürüm ve ayarlarda değişiklik yapılmadı. TSİ 23.52–00.38 değerlendirmesinde Buybox 105 SQL, beş istekte 5,07–5,79 sn. Products iki SQL ile 0,51–22,57 sn. Tek sebep saptanmadı. İlk dört TY istisnasının üçü SUCCESS, biri bağlı geri dönüşü doğrulanmış REVERTED. Önceki desi ve UNKNOWN envanteri karşılaştırma amacıyla aşağıda tutuldu. Güncel rapor ve yerel commit manifesti economic-final/portable dizinindedir.
+
+24 Aralık Gratis 00.32.20–00.35.57 TSİ, 137 sayfa ve 0 eksik. 73 fiziksel kodda avantajlı teklif görüldü. Veri eksiği olan iki bağlantıda UNKNOWN korunuyor. 91b90c5 desi analizi orta güveni yüksek olarak kaydetmez. Tek seferlik 11 kod önerisi aktif edilmedi. Kayıtların canlı değişimi, SHADOW için gereken yeni yayın ve V3 onaysızdır. Önceki 737bd60, 983a5e7 ve ddf9293 belgeleri korunur.
+
+## Tarihsel durum — 23 Aralık 2026
+
+Birleşik şemasız yayın ve ilk doğal operasyon kabulü tamamlandı. 045/46, pending 0. Gate 168,04 saniye kapalı kaldı. 22.30 TSİ kesitinde açık, sıfır ticket. TY 9/9, HB 2/2 başarılı. TY 302 makbuz, HB yeni fiyat gönderimi gözlenmedi. Yeni UNKNOWN veya audit açığı yok. Genel ve günlük limit %0. CASH, SHADOW, ENFORCE ve Floor Recovery kapalı.
+
+Trendyol Harras Uç Yaprak Çay 500 g × 4, 8695632365478, #54910 için manuel işlem önerisi geri çekildi. Bu ürün genel otomatik toparlama için kabul örneği. İki gözlem önceki POST sonucunu ispatlamaz. 75 eski kayıt ve yalnız bu envantere eklenen #2271581 korundu. Fiziksel birim desi önerisi b7c16d4 lokal, 7 kod ve 15 reçete için kontrollü uygulama kararı bekler. Yeni yerel çalışmalar canlı SHA dışında.
+
+Aşağıdaki eski kesitler tarihsel kanıttır. Güncel ticari hükümler için [Master Rules](docs/MASTER_RULES.md) ve yukarıdaki tablo geçerlidir.
+
+## Tarihsel durum — 21 Aralık 2026
+
+R3A/R4D 24 saatlik doğal kabul tamamlandı. R4B ve şemasız paket canlı
+kabul edildi. Genel tek işlem ve günlük düşüş sınırları %0. Rutin HB
+dış yükleme teyidi kaldırıldı. Otomatik kapasite, makbuz ve kuyruk
+kontrolleri sürüyor. Tedarikçi satın alınabilir adet, sepet, bölge,
+stok ve kesin kampanya bitişi geçerli fiyatın kullanımına ön koşul değil.
+
+Gratis 045 exact `4d9c284f1bafedc3f4119a8515d29b1db8653f75`
+preview-v2'de yayında, ledger 045/46 ve pending 0. Gate 156,899 sn sonra
+açıldı. Audit `6146200` ile NULL kimlik yazımı ve 10216718 için
+doğrulanmış Platinum+ teklif kaydı etkin. 1.200 TL normal ve 600 TL
+üyelik teklifi selector API'de ayrı. 01:50 TSİ okumada aktivasyon
+sonrası doğal Gratis sync ve NULL fiyat satırı henüz oluşmadı. Bu
+nedenle R5A **LIVE PARTIAL**. Finance PARTIAL, File Market, Products
+ve salt okunur Recovery smoke geçti.
+
+İlk doğal kabul TY 2 başarılı iş ve 68 başarılı item,
+HB 1 başarılı iş. Yeni açıklanamayan UNKNOWN,
+makbuz açığı ve audit borcu sıfır, 75 tarihsel kayıt korundu. CASH ve
+Floor OFF, boş pilot. Production ayrı. Forward recovery `a9b87a7e6629861997fd49870040ef26c066266c`
+045 ile uyumlu olarak hazır.
+
+İlk sonraki aksiyon 22 Aralık 00:30 TSİ doğal Gratis sync sonrasında
+NULL kimlik selector, doğrulanmış üyelik maliyeti ve mevcut mapping varsa
+reçete/minimum fiyat yansımasını salt okunur kontrol etmek. Ardından mevcut
+ERP 3.0 kapsamı sırasıyla R3B/C ekonomik kanıt ve ayrı aktivasyon,
+R4C gerçek recovery, Harras P0,
+Rossmann izinli erişim, Repricer V3 final optimizasyonu ve R6 performans,
+Railway maliyeti, yedek ve final kabul. Bu çalışma alanları ayrı açık.
+
+## Tarihsel 045 sonrası çalışma durumu — 21 Aralık 2026
+
+Gate açık ve TY/HB 1/10 dakika. 045 sonrası salt okunur örneklemde yeni
+makbuzsuz gönderim veya audit borcu gözlenmedi. 75 tarihsel UNKNOWN korundu.
+İlk 045 sonrası Gratis senkronu henüz gelmedi. Lokal katalog adayı
+`67676fd412ce0106f075f98820bd63b44fe38d39` normal sync üzerinden açık
+Gold & Platinum ve Gratis Kart fiyatlarını SKU başına kural girmeden
+değerlendirir. Mamonde 10216718 için görülen 1.200/600 TL fiyatın
+canlı mapping etkisi gözlenmedi.
+
+Daycare için File reçetesi 2 × 154 TL doğrulandı. 668,99 TL satışta %17
+authenticated oranı var. Güncel KDV, matrah ve kampanya finansmanı
+kanıtlanana kadar SHADOW ve ENFORCE kapalı. Normal kargo tarifesi geçerli.
+
+Harras P0, 8695632365478. Güncel Trendyol 1.071,53 TL. ERP −84,11 TL
+model katkısı ve 1.231,43 TL taban gösteriyor. Bağlı File birim fiyatı
+225 TL son olarak 30 Kasım’da gözlendi. 1.231,45 TL panel önerisi ancak
+güncel 225 TL doğrulanırsa geçerlidir. Sonraki ticari karar ayrı manuel
+koruma onayıdır. #54910 UNKNOWN ve SKU bariyeri korunuyor.
+
+R6 için mevcut Railway CPU/RAM, SQL, storage ve ağ kanıtı korunuyor.
+Bu turda yeni kaynak, canlı mutasyon veya yeni gider ölçümü yok.
+İzinli Rossmann erişimi, Repricer V3, yedekleme ve final kabul açık.
+
+## Tarihsel kapanış öncelik kararı — 21 Aralık 2026
+
+Finance **DEFERRED BY USER**. Canlı ekran, orderID kohortu ve mevcut ekonomik
+veri korunur. Lokal Finance adayı `1ee605c96bf83fa2a2ce47cef41bfdfa1a2987fb`
+saklanır. Bir sonraki yayın ve ERP 3.0 final kabul kapsamına girmez. Yeni
+geliştirme veya fatura-sipariş mutabakatı ancak yeni açık kullanıcı isteğiyle.
+
+P0 minimum toparlama. 1.891 aktif AUTO SKU içinde 10 taban altı ürün.
+Sekiz SKU'da ekonomik öneriye rağmen exact açık aksiyon engeli, bir SKU'da
+Buybox ve bir SKU'da maliyet eksiği. Harras #54910 makbuzsuz SENDING,
+yeni aksiyonu generation aşamasında engelliyor. 75 tarihsel UNKNOWN
+korundu. Lokal UI ve API tanı düzeltmesi `31f0c8d`. Harras ürün maliyeti
+kullanıcı teyidiyle 4 × 225 TL. TEX beş kayıtta p75 3 ve azami 4 desi.
+1.256,60 TL 3 desi tabanı, 1.266,25 TL 4 desi tabanı. Ayrı panel
+koruması için 1.266,27 TL önerisi. Fiyat, desi veya stok değişmedi.
+
+Şemasız exact aday `fbf4245fd62baa74bc99314584dcc2328cb1d20f`.
+P0 ekran tanısı, Gratis katalog üyelik fiyatları, operatör kontrollü
+makbuz audit onarımı ve HB OFF ekonomik hazırlığı. Backend ve gerçek
+PG 276/276, frontend 67/67, recovery PG 1/1, lint/build/diff PASS.
+045 ve Railway yapısı aynı. Forward recovery `a9b87a7` korunur.
+22 Aralık 00:30 TSİ doğal Gratis kabulü bekliyor. Canlı yayın ayrı onay.
+
+HB Daycare Envanter paneli 668,99 TL satış, %17 KDV hariç ve 113,73 TL
+net tutar. Mevcut fiyatta ekonomik kıyas hazır. R3B canlı aktivasyon
+ayrı onay ve taze exact kapsam, R3C hedef fiyat komisyon kademesi
+bekliyor. Etkinleştirme OFF.
+
+Kargo raporunda 401 aktif SKU için karşılaştırılabilir doğrudan tek adet
+ölçümü ve 27 dolaylı aday var. HepsiJET faturalanmış desi kapsamı eksik.
+Rossmann yetkili fiyat feed'i, V3 güncel executor/ownership entegrasyonu
+ve R6 zaman serili maliyet/restore kanıtı açık.
+
+## Tarihsel yayın kayıtları
 
 18 Aralık 2026 R3A + R4D canlı deployment SUCCESS. Gate 14:13:17–14:16:27
 TSİ kapalı kaldı ve açık şekilde 24 saat gözleme geçti. İlk doğal örnekte
@@ -56,7 +184,21 @@ Ayrı günlük limit %100 → %0. Genel tek işlem %0 ve diğer kullanıcı ayar
 korundu. DB ve audit kanıtı `6127406`. 15:20:05 TSİ AES-256 snapshot,
 5.183.286.412 bayt, SHA256/TOC/tam decode doğrulandı. Finance PARTIAL
 sipariş kohortu, salt okunur Recovery, Products ve File Market API geçti.
-TY/HB ilk doğal çalışma gözlemi devam ediyor.
+İlk doğal kabul geçti. TY 2/2, HB 1/1, 137 TY başarılı item ve 109 doğrulama.
+Makbuz açığı, audit borcu ve yeni UNKNOWN yok. İlk kesitte canlı HB POST
+veya R4B own-price drift örneği çıkmadı. 75 tarihsel kayıt korunuyor.
+
+### Gratis 045 — yeni canonical üzerinde lokal adaylar
+
+- 045 release `4d9c284f1bafedc3f4119a8515d29b1db8653f75`.
+  Gerçek PostgreSQL içeren backend 189/189, frontend 105/105.
+- 045 forward recovery `a9b87a7e6629861997fd49870040ef26c066266c`.
+  Gerçek PostgreSQL içeren backend 190/190, frontend 105/105.
+- İki adayda lint/build/diff geçti. Şema farkı yalnız 045 up/down.
+  Aynı migration dosyaları. Forward recovery mevcut NULL kimlikleri
+  korur. Yeni NULL yazımı ve üyelik fiyatı seçimi kapalı, geçerli normal
+  fiyat kullanımı korunur. AGENTS ve kalıcı HB dış yükleme kuralı iki
+  adayda da mevcut. Ayrı 045 canlı migration/aktivasyon onayı bekleniyor.
 
 ### 20 Aralık — R3A/R4D 24 saat doğal kabul
 
@@ -139,7 +281,7 @@ Yüzdesel proje tamamlanma tahmini ölçülmüş kabul metriği değildir.
 2. File Market fiziksel ürün seçimi: R1 canlı kabulü tamamlandı. Dört kart /
    bir kayıt ekranı tarihsel hata kanıtıdır.
 3. Gratis stok dışı katalog kimliği/mapping ve Gold & Platinum teklifleri.
-4. Finance gerçek katkı kârı ve aynı orderID kohortu doğruluğu.
+4. Finance **DEFERRED BY USER**. Canlı orderID iyileştirmesi ve altyapı korunur. ERP 3.0 kabul kapısı değildir.
 5. Repricer güvenliği, tarihsel recovery ve kalıcı dispatch gate/bounded drain/fencing.
 6. Rossmann izinli veri erişimi ve supplier veri bütünlüğü.
 7. Repricer V3 final optimizasyonu; ekonomik güvenlik ön koşuldur.
@@ -175,7 +317,7 @@ risk ve sürdürülebilir ölçek. Bu fazda uygulanmaz.
 
 Harras P0; #54910/#95699/#1118735 ve uzun belirsiz #1559598/#1490882;
 #2098714/#2183342 exact tarihsel UNKNOWN envanter mutabakatı kaydedildi, DB statüleri korunuyor; günlük fiyat düşüş
-limiti politikası; Trendyol fiyat salınımı; Finance kohortu;
+limiti politikası; Trendyol fiyat salınımı;
 Gratis iki sorunu; Rossmann 403; dış POST–DB atomikliği ve tarihsel recovery.
 R1 kalıcı gate ve drain canlı kabulü panoda kayıtlıdır. Yaşa bağlı terminalizasyon veya
 eski hedefi yeniden POST etme yok. Manuel SKU, reçete, mapping ve supplier
@@ -436,3 +578,11 @@ Canlı migration, fiyat yetkisi, canonical merge/push/deploy ve aktivasyonlar ay
 - Eski gerçek fiyat GET endpointi devre dışıdır.
 - Hepsiburada servis anahtarı repository, log ve test fixture'larına yazılmadı.
 - Hepsiburada sipariş adaptörü salt-okunurdur. Test credential'ı `HEPSIBURADA_ENV=sit` ile, canlı credential `HEPSIBURADA_ENV=production` ile kullanılır. Diğer ekranlar ve veri modeli platform bazında hazırdır; katalog/buybox/fiyat adaptörü resmi endpoint doğrulaması ve açık kullanıcı onayı gelene kadar sert kilitlidir.
+
+## R6 canlı kabulünden sonra ve ERP 3.1 öncesi · salt okunur denetim
+
+Yalnız plan. Kullanılmayan ve mükerrer sekme, bozuk düğme, arama ve filtre, UI/API/DB ayar uyumu, hız ve gereksiz API çağrıları incelenecek. Manuel maliyete karşı canlı teklif, kırık supplier bağlantıları, eksik/eski maliyet ve güncel satış fiyatları, tekrarlanan kod, yanlış ürün, ad, gramaj, miktar, mapping, bilinçli emsale doğrudan alternatif, kullanılmayan kayıt, aynı üründe maliyet farkı ve üyelik teklifleri değerlendirilecek. Mion entegrasyonu henüz yok, ayrı sınıflandırılacak.
+
+Excel karar kitabı her satırda değişmez benzersiz öneri kimliği, ürün ve fiziksel kod, pazar, tam barkod ve SKU, mevcut mapping ve değer, önerilen mapping/değer, supplier ürün bağlantısı, gerekçe ve kanıt, güven, bağlı SKU, ekonomik etki, karar, kullanıcı notu ve alternatif değer/bağlantı içerir. Karar varsayılanı boş. Seçenekler ONAYLA, REDDET, MEVCUT HALİYLE KALSIN, TEKRAR İNCELE, MANUEL DÜZELTECEĞİM. Denetimde işlem yapılmaz. Geri gönderilen kitaptan yalnız açık onaylı satırlar ayrı uygulama talimatı ve güncel kayıt karşılaştırmasıyla işlenebilir. Değişmiş satırların üzerine yazılmaz.
+
+R6 sonrası 3.1 öncesi incelemede Gratis Mamonde 10216716 ve TY 8809925134522 için 90 ml / 100 ml ayrımını kaydet. 10216718 ile birleştirme.

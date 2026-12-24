@@ -9,3 +9,10 @@ base bu dosyaları içermiyorsa onları içeren güncel dokümantasyon branch'in
 oku. Onaylı exact yayın SHA'sını koru. Dokümantasyon commit'ini bir sonraki
 yetkili canonical entegrasyonda taşı. Alt dizin talimatları merkezi kapsam,
 ticari politika ve canlı yetki sınırlarıyla uyumlu olmalı.
+
+Kullanıcının işletmesi, sözleşmesi ve operasyonları için açıkça teyit ettiği
+kararlar somut doğrulanabilir çelişki bulunmadıkça esastır. Olasılıkları
+iş kuralına, zorunlu kanıta, pilota veya yayın engeline dönüştürme. Karara
+bağlanan konuları tekrar araştırma. Gerçek sorunda kanıtı göster, yalnız
+etkilenen işlemi sınırla ve bağımsız işleri sürdür. Ekonomi, veri bütünlüğü,
+yetki, kapasite ve tekil gönderim güvenliğini koru.
