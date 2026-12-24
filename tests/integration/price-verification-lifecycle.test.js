@@ -255,6 +255,139 @@ async function generate(marketplace, future = false) {
     Date.now = realNow;
   }
 }
+for (const m of ["TRENDYOL", "HEPSIBURADA"]) {
+  for (const revised of [1100, 960, 900]) {
+    test(
+      m + ": authorized 981 must not survive a minimum revision to " + revised,
+      async () => {
+        await db.query(
+          "UPDATE products SET min_price=981 WHERE marketplace=$1",
+          [m],
+        );
+        const {
+          items: [action],
+        } = await generate(m);
+        assert.equal(+action.proposed_price, 981);
+        await approval.approve(action.id, "old-economics");
+        await db.query(
+          "UPDATE products SET min_price=$2 WHERE marketplace=$1",
+          [m, revised],
+        );
+        await assert.rejects(
+          executors[m].apply(action.id, "worker"),
+          (e) => /STALE_PREVIEW/.test(e.message) || e.code === "STALE_PREVIEW",
+        );
+        assert.equal(posts[m], 0);
+      },
+    );
+  }
+}
+
+for (const m of ["TRENDYOL", "HEPSIBURADA"]) {
+  test(
+    m +
+      ": an ordinary rank-1 increase cannot become an implicit partial recovery",
+    async () => {
+      await db.query(
+        "UPDATE products SET rank=1,buybox_price=my_price,second_price=1090 WHERE marketplace=$1",
+        [m],
+      );
+      const {
+        items: [a],
+      } = await generate(m);
+      assert.equal(a.action, "FIYAT_ARTIR");
+      assert.ok(+a.proposed_price > 944 && +a.proposed_price < 1100);
+      await approval.approve(a.id, "old-economics");
+      await db.query(
+        "UPDATE products SET min_price=1100 WHERE marketplace=$1",
+        [m],
+      );
+      await assert.rejects(executors[m].apply(a.id, "worker"), /STALE_PREVIEW/);
+      assert.equal(posts[m], 0);
+    },
+  );
+  test(m + ": an unchanged approved floor is sent once", async () => {
+    await db.query("UPDATE products SET min_price=981 WHERE marketplace=$1", [
+      m,
+    ]);
+    const a = await submitted(m);
+    assert.equal(+a.proposed_price, 981);
+    assert.equal(posts[m], 1);
+    await assert.rejects(executors[m].apply(a.id, "worker"), {
+      code: "DUPLICATE_APPLY",
+    });
+    assert.equal(posts[m], 1);
+  });
+  test(
+    m +
+      ": a higher SKU override invalidates an earlier floor approval before GET",
+    async () => {
+      await db.query("UPDATE products SET min_price=981 WHERE marketplace=$1", [
+        m,
+      ]);
+      const {
+        items: [a],
+      } = await generate(m);
+      await approval.approve(a.id, "old-economics");
+      await db.query(
+        "UPDATE product_settings SET minimum_price=1100 WHERE marketplace=$1",
+        [m],
+      );
+      let reads = 0;
+      provider[m].onRead = () => {
+        reads++;
+      };
+      await assert.rejects(executors[m].apply(a.id, "worker"), /STALE_PREVIEW/);
+      assert.equal(reads, 0);
+      assert.equal(posts[m], 0);
+      const after = await actions.get(a.id);
+      assert.equal(after.status, "APPROVED");
+      assert.equal(after.sent_at, null);
+      assert.equal(after.batch_id, null);
+    },
+  );
+  test(
+    m + ": an edited upward price must not use an outdated floor",
+    async () => {
+      await db.query("UPDATE products SET min_price=981 WHERE marketplace=$1", [
+        m,
+      ]);
+      const {
+        items: [a],
+      } = await generate(m);
+      await approval.editAndApprove(a.id, { proposedPrice: 990 }, "operator");
+      await db.query(
+        "UPDATE products SET min_price=1100,calculated_product_cost=700 WHERE marketplace=$1",
+        [m],
+      );
+      await assert.rejects(executors[m].apply(a.id, "worker"), /STALE_PREVIEW/);
+      assert.equal(posts[m], 0);
+    },
+  );
+  test(
+    m +
+      ": floor revision during own listing GET cancels the already claimed increase",
+    async () => {
+      await db.query("UPDATE products SET min_price=981 WHERE marketplace=$1", [
+        m,
+      ]);
+      const {
+        items: [a],
+      } = await generate(m);
+      await approval.approve(a.id, "old-economics");
+      provider[m].onRead = () =>
+        db.query("UPDATE products SET min_price=1100 WHERE marketplace=$1", [
+          m,
+        ]);
+      await assert.rejects(executors[m].apply(a.id, "worker"), {
+        code: "PRICE_EVIDENCE_CHANGED",
+      });
+      assert.equal((await actions.get(a.id)).status, "STALE");
+      assert.equal(posts[m], 0);
+    },
+  );
+}
+
 async function submitted(marketplace, age = 61) {
   const generated = await generate(marketplace);
   assert.equal(generated.created, 1, JSON.stringify(generated));

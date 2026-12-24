@@ -590,6 +590,7 @@ class HepsiburadaActionService {
         proposal,
         manual: ["MANUAL", "MANUAL_EDIT", "ROLLBACK"].includes(locked.source),
         automaticRecovery: Boolean(locked.reverts_action_id),
+        lockedAction: locked,
         today: {
           actionCount: today.action_count,
           dayStartPrice: today.day_start_price,

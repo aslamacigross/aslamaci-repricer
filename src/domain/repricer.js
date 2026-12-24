@@ -374,6 +374,18 @@ function safetyCheck(context) {
     failures.push("COMMISSION_MISSING");
   if (minimum <= 0) failures.push("MIN_PRICE_MISSING");
   if (proposed < minimum && !recovery) failures.push("BELOW_MIN_PRICE");
+  // Only a decision made for this floor may rely on a partial recovery step.
+  // Never reinterpret an already approved increase against a revised minimum.
+  const locked = context.lockedAction;
+  if (
+    locked &&
+    (recovery || locked.action === "MIN_FIYATA_TOPARLA") &&
+    ((!manual && !automaticRecovery) || proposed < minimum) &&
+    (!recovery ||
+      locked.action !== "MIN_FIYATA_TOPARLA" ||
+      parseNumber(locked.min_price) !== minimum)
+  )
+    failures.push("STALE_PREVIEW");
   if (current <= 0 || !Number.isFinite(current))
     failures.push("CURRENT_PRICE_INVALID");
   if (!(proposed > 0 && Number.isFinite(proposed)))
