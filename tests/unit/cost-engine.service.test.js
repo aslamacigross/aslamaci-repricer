@@ -7,7 +7,7 @@ test("maliyet motoru nihai mapping desisini bir sonraki tam sayıya yuvarlar", a
   const db = {
     query: async (sql) => {
       queries.push(sql);
-      if (sql.includes("FROM system_settings")) return { rows: [] };
+      if (sql.includes("SELECT key,value FROM system_settings")) return { rows: [] };
       return { rowCount: 1, rows: [{ barcode: "TEST", data_complete: true }] };
     },
   };
@@ -18,7 +18,7 @@ test("maliyet motoru nihai mapping desisini bir sonraki tam sayıya yuvarlar", a
   assert.equal(result.processed, 1);
   assert.match(
     calculationSql,
-    /COALESCE\(p\.manual_desi_override,CEIL\(COALESCE\(mt\.total_desi,0\)\)\) total_desi/,
+    /CEIL\(COALESCE\(p\.manual_desi_override,mt\.total_desi,0\)\) total_desi/,
   );
   assert.match(calculationSql, /desi=c\.total_desi/);
   assert.match(calculationSql, /x\.rule_scope='BARCODE'/);
@@ -34,7 +34,7 @@ test("maliyet motoru manuel ürün desi override varsa onu kullanır", async () 
   const db = {
     query: async (sql) => {
       queries.push(sql);
-      if (sql.includes("FROM system_settings")) return { rows: [] };
+      if (sql.includes("SELECT key,value FROM system_settings")) return { rows: [] };
       return { rowCount: 1, rows: [{ barcode: "PIKNIK" }] };
     },
   };
@@ -44,11 +44,11 @@ test("maliyet motoru manuel ürün desi override varsa onu kullanır", async () 
 
   assert.match(
     calculationSql,
-    /x\.desi_kg=COALESCE\(p\.manual_desi_override,CEIL\(COALESCE\(mt\.total_desi,0\)\)\)/,
+    /x\.desi_kg=CEIL\(COALESCE\(p\.manual_desi_override,mt\.total_desi,0\)\)/,
   );
   assert.match(
     calculationSql,
-    /x\.rule_scope='DESI' AND COALESCE\(p\.manual_desi_override,CEIL\(COALESCE\(mt\.total_desi,0\)\)\) BETWEEN x\.min_desi AND x\.max_desi/,
+    /x\.rule_scope='DESI' AND CEIL\(COALESCE\(p\.manual_desi_override,mt\.total_desi,0\)\) BETWEEN x\.min_desi AND x\.max_desi/,
   );
 });
 
@@ -57,7 +57,7 @@ test("Hepsiburada maliyet hesabı yalnız Hepsiburada varsayılanlarını ve ür
   const db = {
     query: async (sql, params = []) => {
       calls.push({ sql, params });
-      if (sql.includes("FROM system_settings"))
+      if (sql.includes("SELECT key,value FROM system_settings"))
         return {
           rows: [
             { key: "default_carrier_trendyol", value: "Trendyol Express" },

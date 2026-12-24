@@ -12,8 +12,8 @@ test("PostgreSQL migrationlari up, idempotency, down ve yeniden up calisir", asy
     const initial = await db.query(
       "SELECT version FROM schema_migrations ORDER BY version",
     );
-    assert.equal(initial.rowCount, 43);
-    assert.equal(initial.rows.at(-1).version, "044_hb_cash_economy");
+    assert.equal(initial.rowCount, 44);
+    assert.equal(initial.rows.at(-1).version, "045_gratis_catalog_identity");
 
     const columnsAfterUp = await db.query(`
       SELECT column_name
@@ -94,6 +94,7 @@ test("PostgreSQL migrationlari up, idempotency, down ve yeniden up calisir", asy
     `);
     assert.equal(canonicalTablesAfterUp.rowCount, 5);
 
+    await migrate("down", db); // 045, local empty fixture
     // 044 is intentionally forward-only. Historical DOWN regression below
     // still checks 042..034 while the additive cash column/ledger stay intact.
     await migrate("down", db);
@@ -217,8 +218,8 @@ test("PostgreSQL migrationlari up, idempotency, down ve yeniden up calisir", asy
     const afterRoundTrip = await db.query(
       "SELECT version FROM schema_migrations ORDER BY version",
     );
-    assert.equal(afterRoundTrip.rowCount, 43);
-    assert.equal(afterRoundTrip.rows.at(-1).version, "044_hb_cash_economy");
+    assert.equal(afterRoundTrip.rowCount, 44);
+    assert.equal(afterRoundTrip.rows.at(-1).version, "045_gratis_catalog_identity");
     const tariffRowsAfterRoundTrip = await db.query(`
       SELECT
         (SELECT COUNT(*)::int FROM shipping_costs WHERE marketplace='TRENDYOL') AS rates,
@@ -235,6 +236,7 @@ test("canonical FK guardlari mevcut orphanlari korur ve yeni orphan yazimini eng
   const db = await createPglitePool();
   try {
     await migrate("up", db);
+    await migrate("down", db); // 045
     await migrate("down", db);
     await migrate("down", db);
     await migrate("down", db);

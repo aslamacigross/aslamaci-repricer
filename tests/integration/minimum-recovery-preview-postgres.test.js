@@ -66,6 +66,9 @@ test(
       SELECT marketplace,barcode,barcode,100,125,100,1,NOW(),15,true,true,true,true,5
       FROM (VALUES ('TRENDYOL','FLOOR'),('TRENDYOL','CLEAR'),
         ('TRENDYOL','WAIT'),('TRENDYOL','MANUAL'),('HEPSIBURADA','CLEAR')) AS p(marketplace,barcode);
+      INSERT INTO system_settings(key,value) VALUES('default_carrier_trendyol','"MOCK"'),('default_carrier_hepsiburada','"MOCK"') ON CONFLICT (key) DO UPDATE SET value=excluded.value;
+      INSERT INTO shipping_costs(marketplace,carrier,desi_kg,cost_ex_vat,cost_inc_vat) VALUES ('TRENDYOL','MOCK',1,8.33,10),('HEPSIBURADA','MOCK',1,8.33,10);
+      UPDATE products SET calculated_product_cost=20,calculated_shipping_cost=10,desi=1,packaging_cost=1,service_fee=1,target_profit=10;
       INSERT INTO product_settings(marketplace,barcode,mode,auto_update,strategy)
       SELECT marketplace,barcode,CASE WHEN barcode='MANUAL' THEN 'MANUAL' ELSE 'AUTOMATIC' END,true,'Normal'
         FROM products;

@@ -337,7 +337,7 @@ describe("Kargo pazaryeri ayrımı", () => {
 
     expect(await screen.findByText(/501 tarife/)).toBeVisible();
     expect(
-      screen.getByText("Sepet baremleri (TY ve HB için uygulanmıyor)"),
+      screen.getByText("Eski baremler (hesapta kullanılmaz)"),
     ).toBeVisible();
     expect(screen.getByText("Kargo maliyeti hesapla")).toBeVisible();
 
@@ -350,7 +350,7 @@ describe("Kargo pazaryeri ayrımı", () => {
       screen.getByText("Hepsiburada anlaşmalı kargo tarifesi"),
     ).toBeVisible();
     expect(
-      screen.getByText("Sepet baremleri (TY ve HB için uygulanmıyor)"),
+      screen.getByText("Eski baremler (hesapta kullanılmaz)"),
     ).toBeVisible();
     expect(screen.getByText("Kargo maliyeti hesapla")).toBeVisible();
     expect(get).toHaveBeenCalledWith(

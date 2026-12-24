@@ -382,6 +382,8 @@ test("canonical cost foundation additive ve geriye uyumlu çalışır", async (t
         ('service_fee_hepsiburada','10'::jsonb)
       ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value;
 
+      INSERT INTO shipping_costs(marketplace,carrier,desi_kg,cost_ex_vat,cost_inc_vat,vat_rate)
+      VALUES ('TRENDYOL','CANONICAL_CARRIER',2,50,50,0),('HEPSIBURADA','CANONICAL_CARRIER',2,50,50,0);
       INSERT INTO shipping_barems(
         marketplace,min_basket,max_basket,barem_name,carrier,
         cost_ex_vat,cost_inc_vat,vat_rate
@@ -478,7 +480,7 @@ test("canonical cost foundation additive ve geriye uyumlu çalışır", async (t
             shipping: 50,
             commission: 15,
             targetProfit: 20,
-            minPrice: 217.65,
+            minPrice: 225.61,
           },
           {
             marketplace: "TRENDYOL",

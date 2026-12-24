@@ -73,7 +73,7 @@ function fixture(overrides = {}) {
   return { service, recipe, context };
 }
 
-test("Menekşe yayın fiyatı merkezi maliyet motoruyla 312,28 TL olur", async () => {
+test("Menekşe yayın fiyatı merkezi maliyet motoruyla 330,94 TL olur", async () => {
   const { service } = fixture();
   const preview = await service.buildPreview({
     recipeId: 9,
@@ -82,9 +82,9 @@ test("Menekşe yayın fiyatı merkezi maliyet motoruyla 312,28 TL olur", async (
     targetBrandId: "brand-1",
     stock: 5,
   });
-  assert.equal(preview.pricing.minimumPrice, 312.28);
+  assert.equal(preview.pricing.minimumPrice, 330.94);
   assert.equal(preview.pricing.productCost, 112);
-  assert.equal(preview.pricing.shippingCost, 79);
+  assert.equal(preview.pricing.shippingCost, 94.49);
   assert.equal(preview.blockers.length, 0);
   assert.equal(preview.mutationPerformed, false);
 });
@@ -121,7 +121,7 @@ test("zorunlu kategori özellikleri eksik değerleri açıklar", () => {
   );
 });
 
-test("ekonomik olmayan ilk sıra yerine ikinci sıra transfer fiyatı olur", async () => {
+test("ekonomik olmayan ilk sıra yerine üçüncü sıra transfer fiyatı olur", async () => {
   const { service } = fixture();
   const preview = await service.buildPreview({
     recipeId: 9,
@@ -133,8 +133,8 @@ test("ekonomik olmayan ilk sıra yerine ikinci sıra transfer fiyatı olur", asy
     secondPrice: 330,
     thirdPrice: 350,
   });
-  assert.equal(preview.pricing.rankRecommendation.targetRank, 2);
-  assert.equal(preview.pricing.proposedPrice, 329.9);
+  assert.equal(preview.pricing.rankRecommendation.targetRank, 3);
+  assert.equal(preview.pricing.proposedPrice, 349.9);
 });
 
 test("yayın dry-run yalnız payload doğrulaması çağırır", async () => {

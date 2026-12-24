@@ -70,7 +70,7 @@ test(
       assert.equal(
         (await db.query("SELECT COUNT(*)::int n FROM schema_migrations"))
           .rows[0].n,
-        45,
+        46,
       );
       const col = (
         await db.query(

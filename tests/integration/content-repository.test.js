@@ -1,7 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { newDb } = require("pg-mem");
-const { migrate } = require("../../src/db/migrate");
+const { migrate } = require("../helpers/pg-mem-migrations");
 const {
   ContentRepository,
 } = require("../../src/repositories/content.repository");

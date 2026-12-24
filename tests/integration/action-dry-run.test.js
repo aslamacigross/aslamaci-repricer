@@ -142,6 +142,7 @@ test("bekleyen aksiyon fiyati minimum ustunde duzenlenip onaylanir", async () =>
     },
   };
   const service = new ActionService({
+    products: { get: async () => product },
     withTransaction: async (work) => work(client),
     audit: {
       record: async (entry) => {
@@ -162,6 +163,7 @@ test("bekleyen aksiyon fiyati minimum ustunde duzenlenip onaylanir", async () =>
 test("aksiyon duzenleme minimum fiyat altina izin vermez", async () => {
   const { action, product } = fixture("PENDING");
   const service = new ActionService({
+    products: { get: async () => product },
     withTransaction: async (work) =>
       work({
         query: async (sql) => ({

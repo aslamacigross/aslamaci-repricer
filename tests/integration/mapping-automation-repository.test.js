@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { newDb } = require("pg-mem");
+const { createPglitePool } = require("../helpers/pglite-pool");
 const { migrate } = require("../../src/db/migrate");
 const { CostRepository } = require("../../src/repositories/cost.repository");
 const {
@@ -11,31 +11,8 @@ const {
 } = require("../../src/services/mapping-automation.service");
 
 test("File fiyatından üretilen öneri onay ve önizleme sonrası atomik uygulanır", async () => {
-  const memory = newDb({
-    autoCreateForeignKeyIndices: true,
-    noAstCoverageCheck: true,
-  });
-  memory.public.registerFunction({
-    name: "hashtext",
-    args: ["text"],
-    returns: "integer",
-    implementation: (value) => value.length,
-  });
-  memory.public.registerFunction({
-    name: "btrim",
-    args: ["text"],
-    returns: "text",
-    implementation: (value) => String(value || "").trim(),
-  });
-  memory.public.registerFunction({
-    name: "nullif",
-    args: ["text", "text"],
-    returns: "text",
-    implementation: (left, right) => (left === right ? null : left),
-  });
-  const adapter = memory.adapters.createPg();
-  const db = new adapter.Pool();
-  await migrate("up", db, { compatibility: "pg-mem" });
+  const db = await createPglitePool();
+  await migrate("up",db);
   const withTransaction = async (work) => {
     const client = await db.connect();
     try {
@@ -226,19 +203,8 @@ test("File fiyatından üretilen öneri onay ve önizleme sonrası atomik uygula
 });
 
 test("Hepsiburada onayli mapping apply marketplace scoped kalir ve Trendyol urune sizmaz", async () => {
-  const memory = newDb({
-    autoCreateForeignKeyIndices: true,
-    noAstCoverageCheck: true,
-  });
-  memory.public.registerFunction({
-    name: "hashtext",
-    args: ["text"],
-    returns: "integer",
-    implementation: (value) => String(value || "").length,
-  });
-  const adapter = memory.adapters.createPg();
-  const db = new adapter.Pool();
-  await migrate("up", db, { compatibility: "pg-mem" });
+  const db = await createPglitePool();
+  await migrate("up",db);
   const withTransaction = async (work) => {
     const client = await db.connect();
     try {
@@ -338,19 +304,8 @@ test("Hepsiburada onayli mapping apply marketplace scoped kalir ve Trendyol urun
 });
 
 test("Bizim çoklu alım fiyatı sonradan eklenince uygulanmış mapping maliyetini marketplace bazinda günceller", async () => {
-  const memory = newDb({
-    autoCreateForeignKeyIndices: true,
-    noAstCoverageCheck: true,
-  });
-  memory.public.registerFunction({
-    name: "hashtext",
-    args: ["text"],
-    returns: "integer",
-    implementation: (value) => value.length,
-  });
-  const adapter = memory.adapters.createPg();
-  const db = new adapter.Pool();
-  await migrate("up", db, { compatibility: "pg-mem" });
+  const db = await createPglitePool();
+  await migrate("up",db);
   const withTransaction = async (work) => {
     const client = await db.connect();
     try {
@@ -467,19 +422,8 @@ test("Bizim çoklu alım fiyatı sonradan eklenince uygulanmış mapping maliyet
 });
 
 test("Bizim import PDP provenance olmadan legacy tier silmez, verified sonuçla replace eder", async () => {
-  const memory = newDb({
-    autoCreateForeignKeyIndices: true,
-    noAstCoverageCheck: true,
-  });
-  memory.public.registerFunction({
-    name: "hashtext",
-    args: ["text"],
-    returns: "integer",
-    implementation: (value) => value.length,
-  });
-  const adapter = memory.adapters.createPg();
-  const db = new adapter.Pool();
-  await migrate("up", db, { compatibility: "pg-mem" });
+  const db = await createPglitePool();
+  await migrate("up",db);
   const withTransaction = async (work) => {
     const client = await db.connect();
     try {
@@ -649,19 +593,8 @@ test("Bizim import PDP provenance olmadan legacy tier silmez, verified sonuçla 
 });
 
 test("stok durumu olmayan tedarikçi ürünü fiyatı varsa mapping aday havuzuna girer", async () => {
-  const memory = newDb({
-    autoCreateForeignKeyIndices: true,
-    noAstCoverageCheck: true,
-  });
-  memory.public.registerFunction({
-    name: "hashtext",
-    args: ["text"],
-    returns: "integer",
-    implementation: (value) => value.length,
-  });
-  const adapter = memory.adapters.createPg();
-  const db = new adapter.Pool();
-  await migrate("up", db, { compatibility: "pg-mem" });
+  const db = await createPglitePool();
+  await migrate("up",db);
   const withTransaction = async (work) => {
     const client = await db.connect();
     try {
@@ -697,19 +630,8 @@ test("stok durumu olmayan tedarikçi ürünü fiyatı varsa mapping aday havuzun
 });
 
 test("uygulanmamış onaylı öneri iptal edilip reddedilebilir", async () => {
-  const memory = newDb({
-    autoCreateForeignKeyIndices: true,
-    noAstCoverageCheck: true,
-  });
-  memory.public.registerFunction({
-    name: "hashtext",
-    args: ["text"],
-    returns: "integer",
-    implementation: (value) => value.length,
-  });
-  const adapter = memory.adapters.createPg();
-  const db = new adapter.Pool();
-  await migrate("up", db, { compatibility: "pg-mem" });
+  const db = await createPglitePool();
+  await migrate("up",db);
   const withTransaction = async (work) => {
     const client = await db.connect();
     try {

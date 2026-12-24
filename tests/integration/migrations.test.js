@@ -1,7 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { newDb } = require("pg-mem");
-const { migrate } = require("../../src/db/migrate");
+const { migrate } = require("../helpers/pg-mem-migrations");
 test("migrationlar bos veritabaninda calisir ve tekrar calistirilabilir", async () => {
   const memory = newDb({
     autoCreateForeignKeyIndices: true,
@@ -66,6 +66,7 @@ test("migrationlar bos veritabaninda calisir ve tekrar calistirilabilir", async 
       "041_canonical_cost_alias_relations_audit",
       "042_safe_cost_operations",
       "044_hb_cash_economy",
+      "045_gratis_catalog_identity",
     ],
   );
   const safety = await db.query(
@@ -348,6 +349,7 @@ test("migrationlar bos veritabaninda calisir ve tekrar calistirilabilir", async 
   );
   assert.equal(lifecycleColumns.rowCount, 4);
 
+  await migrate("down", db, { compatibility: "pg-mem" }); // 045
   await migrate("down", db, { compatibility: "pg-mem" });
   const removedSafeOperations = await db.query(
     `SELECT DISTINCT table_name FROM information_schema.tables

@@ -70,6 +70,10 @@ test.after(async () => raw?.end());
 test.beforeEach(async () => {
   await db.query(`TRUNCATE price_war_log,products,product_settings,repricer_actions,repricer_learning RESTART IDENTITY CASCADE;
     DELETE FROM system_settings;
+    DELETE FROM shipping_costs;
+    INSERT INTO system_settings(key,value) VALUES('default_carrier','"VERIFY-CARRIER"');
+    INSERT INTO shipping_costs(marketplace,carrier,desi_kg,cost_ex_vat,cost_inc_vat) VALUES
+      ('TRENDYOL','VERIFY-CARRIER',1,118.30,141.96),('HEPSIBURADA','VERIFY-CARRIER',1,118.30,141.96);
     INSERT INTO system_settings(key,value) VALUES('global_dry_run','false'),('global_repricer_enabled','true'),
     ('global_max_price_change_pct','0'),('global_unlimited_increase','true');`);
   for (const marketplace of ["TRENDYOL", "HEPSIBURADA"]) {
@@ -1324,7 +1328,7 @@ test("deferred HB approval rechecks current economics, price and expiry", async 
     "UPDATE products SET min_price=2000 WHERE marketplace='HEPSIBURADA' AND barcode='VERIFY'",
   );
   await assert.rejects(executor.apply(action.id, "human"), {
-    code: "SAFETY_BLOCKED",
+    code: "STALE_PREVIEW",
   });
   await db.query(
     "UPDATE products SET min_price=805 WHERE marketplace='HEPSIBURADA' AND barcode='VERIFY'",
@@ -1684,6 +1688,14 @@ test("R4D: concurrent generation queues only the inserted action and stale apply
 });
 async function driftFixture(marketplace) {
   await db.query(
+    "UPDATE shipping_costs SET cost_inc_vat=10 WHERE marketplace=$1",
+    [marketplace],
+  );
+  await db.query(
+    "UPDATE product_settings SET minimum_profit_tl=10 WHERE marketplace=$1",
+    [marketplace],
+  );
+  await db.query(
     `UPDATE products SET my_price=100,list_price=100,min_price=105,
     calculated_product_cost=20,calculated_shipping_cost=10,
     calculated_net_profit=36,commission_rate=10,packaging_cost=1,
@@ -1913,3 +1925,67 @@ for (const marketplace of ["TRENDYOL", "HEPSIBURADA"]) {
     assert.equal(recomputes, 1);
   });
 }
+for (const m of ["TRENDYOL", "HEPSIBURADA"]) {
+  test(
+    m +
+      ": tariff drift invalidates single and bulk approval even with an unchanged floor",
+    async () => {
+      await db.query("UPDATE products SET min_price=981 WHERE marketplace=$1", [
+        m,
+      ]);
+      const {
+        items: [a],
+      } = await generate(m);
+      await db.query(
+        "UPDATE shipping_costs SET cost_inc_vat=142 WHERE marketplace=$1",
+        [m],
+      );
+      await assert.rejects(
+        approval.approve(a.id, "old"),
+        (e) => e.code === "STALE_PREVIEW",
+      );
+      await assert.rejects(
+        approval.approveMany([a.id], "old"),
+        (e) => e.code === "STALE_PREVIEW",
+      );
+      assert.equal(posts[m], 0);
+    },
+  );
+  test(
+    m +
+      ": changed cost between approval and claim invalidates an otherwise affordable target",
+    async () => {
+      await db.query("UPDATE products SET min_price=981 WHERE marketplace=$1", [
+        m,
+      ]);
+      const {
+        items: [a],
+      } = await generate(m);
+      await approval.approve(a.id, "old");
+      await db.query(
+        "UPDATE products SET calculated_product_cost=449 WHERE marketplace=$1",
+        [m],
+      );
+      await assert.rejects(
+        executors[m].apply(a.id, "worker"),
+        (e) => e.code === "STALE_PREVIEW" || /STALE_PREVIEW/.test(e.message),
+      );
+      assert.equal(posts[m], 0);
+    },
+  );
+}
+test("TY: manual edit cannot move a safe approved target up into a tariff hole", async () => {
+  await db.query(`UPDATE shipping_costs SET carrier='TEX',cost_inc_vat=120 WHERE marketplace='TRENDYOL';
+UPDATE system_settings SET value='"TEX"' WHERE key='default_carrier';
+UPDATE products SET my_price=340,list_price=340,min_price=348.78,buybox_price=330,second_price=340,calculated_product_cost=120,packaging_cost=15,service_fee=10,target_profit=50,calculated_shipping_cost=94.49 WHERE marketplace='TRENDYOL'`);
+  const {
+    items: [a],
+  } = await generate("TRENDYOL");
+  assert.equal(+a.proposed_price, 348.78);
+  await assert.rejects(
+    approval.editAndApprove(a.id, { proposedPrice: 350 }, "operator"),
+    (e) => e.code === "STALE_PREVIEW",
+  );
+  await approval.editAndApprove(a.id, { proposedPrice: 349.99 }, "operator");
+  assert.equal(posts.TRENDYOL, 0);
+});

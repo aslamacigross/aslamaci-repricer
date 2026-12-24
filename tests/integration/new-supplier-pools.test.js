@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { newDb } = require("pg-mem");
+const { createPglitePool } = require("../helpers/pglite-pool");
 const { migrate } = require("../../src/db/migrate");
 const {
   MappingAutomationRepository,
@@ -10,19 +10,8 @@ const {
 } = require("../../src/services/mapping-automation.service");
 
 test("Gratis ve Watsons importu stabil upsert yapar, mapping ve canonical cost oluşturmaz", async () => {
-  const memory = newDb({
-    autoCreateForeignKeyIndices: true,
-    noAstCoverageCheck: true,
-  });
-  memory.public.registerFunction({
-    name: "hashtext",
-    args: ["text"],
-    returns: "integer",
-    implementation: (value) => String(value || "").length,
-  });
-  const adapter = memory.adapters.createPg();
-  const db = new adapter.Pool();
-  await migrate("up", db, { compatibility: "pg-mem" });
+  const db = await createPglitePool();
+  await migrate("up",db);
   const withTransaction = async (work) => {
     const client = await db.connect();
     try {
