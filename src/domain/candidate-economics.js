@@ -124,4 +124,4 @@ function gapFloor(p, s, minimum) {
   });
   return floor > +p.my_price ? floor : 0;
 }
-module.exports = { tariffSQL, inspectTarget, gapFloor };
+module.exports = { tariffSQL, inspectTarget, gapFloor, targetInputs: inputs };

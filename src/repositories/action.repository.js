@@ -1,3 +1,6 @@
+const { ProductRepository } = require("./product.repository");
+const { inspectTarget, targetInputs } = require("../domain/candidate-economics");
+const { calculateNetMargin } = require("../domain/pricing");
 const {
   describeRecoveryStatus,
   rejectGenericReconciliation,
@@ -251,6 +254,22 @@ class ActionRepository {
         Number(original.old_price) < Number(product.min_price || 0)
       )
         return null;
+      // The original margin describes the raised price. Reprice the return
+      // against today's recipe and its own shipping band, on the locked client.
+      const current = await new ProductRepository(client).get(
+        original.barcode,
+        original.marketplace,
+        client,
+      );
+      const settings = current?.settings;
+      if (
+        settings?.mode !== "AUTOMATIC" ||
+        !(settings.auto_update ?? current.auto_update)
+      )
+        return null;
+      const target = inspectTarget(current, settings, original.old_price);
+      if (!target || target.failures.length) return null;
+      const before = inspectTarget(current, settings, current.my_price);
       return this.create(
         {
           marketplace: original.marketplace,
@@ -269,14 +288,18 @@ class ActionRepository {
           rank_before: original.rank_after,
           second_price: original.second_price,
           third_price: original.third_price,
-          expected_profit: original.net_profit_before,
-          expected_margin: original.expected_margin,
+          expected_profit: target.profit,
+          expected_margin: calculateNetMargin(
+            targetInputs(current, settings, original.old_price),
+          ),
           safety_checks: {
+            economicFingerprint: target.fingerprint,
+            targetShipping: target.shipping,
             automaticRecovery: true,
             revertsActionId: original.id,
           },
           expires_at: new Date(Date.now() + 15 * 60000).toISOString(),
-          net_profit_before: original.expected_profit,
+          net_profit_before: before.profit,
           target_rank: 1,
           reverts_action_id: original.id,
         },

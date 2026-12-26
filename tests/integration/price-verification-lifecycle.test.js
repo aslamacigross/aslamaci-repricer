@@ -2125,3 +2125,126 @@ for (const m of ["TRENDYOL", "HEPSIBURADA"]) {
     },
   );
 }
+
+async function verifiedProbe(marketplace) {
+  const parent = await actions.create({
+    marketplace,
+    barcode: "VERIFY",
+    old_price: 940,
+    proposed_price: 944,
+    action: "FIYAT_ARTIR",
+    status: "SUCCESS",
+    source: "AUTO",
+    strategy: "Normal",
+    idempotency_key: "probe:" + marketplace,
+    rank_before: 1,
+    target_rank: 1,
+    min_price: 805,
+    // These stale probe values must not price the return trip.
+    net_profit_before: 17,
+    expected_profit: 21,
+    expected_margin: 2.22,
+  });
+  await db.query(
+    `UPDATE repricer_actions SET applied_price=944, sent_at=NOW()-interval '6 minutes',
+     verified_at=NOW()-interval '5 minutes',batch_id='TEST-PROBE' WHERE id=$1`,
+    [parent.id],
+  );
+  return actions.get(parent.id);
+}
+for (const m of ["TRENDYOL", "HEPSIBURADA"]) {
+  test(
+    m +
+      ": lost Buybox values a single return at its own target through approval and executor",
+    async () => {
+      const parent = await verifiedProbe(m);
+      const [a, b] = await Promise.all([
+        actions.createBuyboxRecovery(parent),
+        actions.createBuyboxRecovery(parent),
+      ]);
+      assert.equal(a.id, b.id);
+      assert.equal(a.status, "PENDING");
+      assert.equal(+a.proposed_price, 940);
+      assert.equal(+a.reverts_action_id, +parent.id);
+      await approval.approve(a.id, "isolated-test");
+      assert.equal(+a.expected_profit, m === "TRENDYOL" ? 152.05 : 120.09);
+      assert.equal(+a.expected_margin, m === "TRENDYOL" ? 16.18 : 12.78);
+      assert.equal(+a.safety_checks.targetShipping, 141.96);
+      assert.ok(a.safety_checks.economicFingerprint);
+      await executors[m].apply(a.id, "isolated-test");
+      const sent = await actions.get(a.id);
+      assert.ok(sent.batch_id);
+      assert.equal(posts[m], 1);
+      assert.equal((await actions.get(parent.id)).status, "SUCCESS");
+      assert.equal((await actions.createBuyboxRecovery(parent)).id, a.id);
+      await assert.rejects(executors[m].apply(a.id, "again"), {
+        code: "DUPLICATE_APPLY",
+      });
+      provider[m].status = "SUCCESS";
+      provider[m].price = +a.proposed_price;
+      await learning[m].verifyPendingActions(a.id);
+      assert.equal((await actions.get(a.id)).status, "SUCCESS");
+      const reverted = await actions.get(parent.id);
+      assert.equal(reverted.status, "REVERTED");
+      assert.equal(reverted.reverted_by_action_id, a.id);
+      assert.equal(posts[m], 1);
+    },
+  );
+  test(
+    m +
+      ": lost Buybox return cannot inherit approval after an economic revision",
+    async () => {
+      const parent = await verifiedProbe(m);
+      const a = await actions.createBuyboxRecovery(parent);
+      await db.query(
+        "UPDATE products SET commission_rate=18 WHERE marketplace=$1",
+        [m],
+      );
+      await assert.rejects(approval.approve(a.id, "isolated-test"), {
+        code: "STALE_PREVIEW",
+      });
+      assert.equal(posts[m], 0);
+    },
+  );
+  test(
+    m +
+      ": lost Buybox cannot generate with missing cost, insufficient profit or MANUAL",
+    async () => {
+      const parent = await verifiedProbe(m);
+      await db.query(
+        "UPDATE products SET data_complete=false WHERE marketplace=$1",
+        [m],
+      );
+      assert.equal(await actions.createBuyboxRecovery(parent), null);
+      await db.query(
+        "UPDATE products SET data_complete=true,target_profit=300 WHERE marketplace=$1",
+        [m],
+      );
+      assert.equal(await actions.createBuyboxRecovery(parent), null);
+      await db.query(
+        "UPDATE products SET target_profit=40 WHERE marketplace=$1",
+        [m],
+      );
+      await db.query(
+        "UPDATE product_settings SET mode='MANUAL' WHERE marketplace=$1",
+        [m],
+      );
+      assert.equal(await actions.createBuyboxRecovery(parent), null);
+      assert.equal(posts[m], 0);
+    },
+  );
+  test(m + ": lost Buybox return honors a competing open action", async () => {
+    const parent = await verifiedProbe(m);
+    await actions.create({
+      marketplace: m,
+      barcode: "VERIFY",
+      old_price: 944,
+      proposed_price: 943,
+      action: "FIYAT_DUSUR",
+      status: "SENDING",
+      idempotency_key: "in-flight",
+    });
+    assert.equal(await actions.createBuyboxRecovery(parent), null);
+    assert.equal(posts[m], 0);
+  });
+}
