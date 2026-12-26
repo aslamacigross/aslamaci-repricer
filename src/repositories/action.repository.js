@@ -457,12 +457,12 @@ class ActionRepository {
           [id, appliedPrice, JSON.stringify(apiResponse)],
         )
       ).rows[0];
-      await client.query(
+      const updated = await client.query(
         `UPDATE products SET my_price=$1,list_price=$2,
          calculated_net_profit=COALESCE($5,calculated_net_profit),
          calculated_net_margin=COALESCE($6,calculated_net_margin),
          last_price_change_at=NOW(),updated_at=NOW()
-         WHERE marketplace=$3 AND barcode=$4`,
+         WHERE marketplace=$3 AND barcode=$4 RETURNING calculated_shipping_cost`,
         [
           appliedPrice,
           listPrice,
@@ -472,18 +472,25 @@ class ActionRepository {
           locked.expected_margin,
         ],
       );
-      if (
+      // The approval stores the target band's price. Use it only to detect
+      // drift. Materialize from the current tariff and recipe, never the hint.
+      const targetShipping = Number(locked.safety_checks?.targetShipping);
+      const refreshTy =
+        locked.marketplace === "TRENDYOL" &&
+        targetShipping > 0 &&
+        targetShipping !== Number(updated.rows[0]?.calculated_shipping_cost);
+      const refreshHb =
         locked.marketplace === "HEPSIBURADA" &&
-        (locked.safety_checks?.hbFloorRecovery || locked.safety_checks?.hbCash)
-      ) {
+        (locked.safety_checks?.hbFloorRecovery || locked.safety_checks?.hbCash);
+      if (refreshTy || refreshHb) {
         if (!this.costEngine)
           throw new Error(
-            "HB economic verification requires transactional CostEngine",
+            "Economic verification requires transactional CostEngine",
           );
         await this.costEngine.recalculate(
           locked.barcode,
           client,
-          "HEPSIBURADA",
+          locked.marketplace,
         );
       }
       await client.query(
