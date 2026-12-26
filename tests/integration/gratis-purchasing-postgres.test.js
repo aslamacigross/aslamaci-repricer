@@ -252,6 +252,39 @@ test(
       );
       assert.equal((await products.get("G")).data_complete, true);
 
+      // Same offer, changed provider label. Keep normal and effective prices separate.
+      const campaign = {
+        ...catalogOffer,
+        prices: {
+          ...catalogOffer.prices,
+          promotionLabel: "Kampanya Fiyatı",
+          promotionPrice: 48000,
+        },
+      };
+      for (let attempt = 0; attempt < 2; attempt++) {
+        await importRow(campaign);
+        const {
+          rows: [{ normal, effective, program }],
+        } = await db.query(
+          "SELECT f.current_price normal,m.effective_unit_cost effective,m.supplier_price_tier->>'program' program FROM file_market_items f CROSS JOIN product_cost_mappings m WHERE f.id=$1",
+          [offerId],
+        );
+        assert.equal(+normal, 1200);
+        assert.equal(effective, "480.0000");
+        assert.equal(program, "GRATIS_CARD");
+        await db.query(
+          "UPDATE products SET data_complete=TRUE WHERE barcode='G'",
+        );
+        const refreshed = await products.get("G");
+        assert.equal(refreshed.data_complete, true);
+        assert.equal(+refreshed.calculated_product_cost, 960);
+      }
+      await importRow({
+        ...campaign,
+        prices: { ...campaign.prices, discountedText: "2 Al 1 Öde" },
+      });
+      assert.equal(+(await products.get("G")).calculated_product_cost, 2400);
+
       await importRow({
         ...catalogOffer,
         prices: { ...catalogOffer.prices, discountedText: "2 Al 1 Öde" },

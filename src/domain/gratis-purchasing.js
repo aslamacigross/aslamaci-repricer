@@ -14,7 +14,13 @@ const GOLD_PLATINUM_LABELS = [
   "Gold&Platinum Fiyati",
   "Gold&Platinum Fiyatı",
 ];
-const CARD_LABELS = ["Gratis Kart Fiyatı", "Gratis Kart Fiyati"];
+// The catalog also labels a Kart offer as a campaign. Both readers
+// still require "Gratis Kart ile" and the exact cheaper unit quote.
+const CARD_LABELS = [
+  "Gratis Kart Fiyatı",
+  "Gratis Kart Fiyati",
+  "Kampanya Fiyatı",
+];
 const CATALOG_CONDITION = "Gratis Kart ile";
 const OFFER_FRESHNESS_MS = 24 * 60 * 60 * 1000;
 

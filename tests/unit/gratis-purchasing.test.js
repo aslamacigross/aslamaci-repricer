@@ -53,3 +53,52 @@ test("Gratis membership requires fresh exact purchase evidence even with no publ
     null,
   );
 });
+
+test("Gratis campaign label still requires an explicit single-unit Kart price on the same observation", () => {
+  const at = new Date().toISOString();
+  const offer = {
+    observed_at: at,
+    current_price: 502,
+    source_key: "gratis-api:123",
+    raw_data: {
+      provider: "gratis-retter-search",
+      product_id: "123",
+      gratis_card_price: 200.5,
+      promotion_label: "Kampanya Fiyatı",
+      promotion_condition: "Gratis Kart ile",
+      price_observed_at: at,
+      currency: "TRY",
+    },
+  };
+  assert.equal(verifiedMemberOffer(offer)?.unitPrice, 200.5);
+  assert.equal(verifiedMemberOffer(offer).program, "GRATIS_CARD");
+  const invalid = [
+    { product_id: "124" },
+    { provider: "other" },
+    { currency: "EUR" },
+    { promotion_label: "Sepette özel" },
+    { promotion_condition: "2 Al 1 Öde" },
+    { promotion_condition: null },
+    { historical_price_only: true },
+    { price_observed_at: null },
+    { gratis_card_price: null },
+    { gratis_card_price: 0 },
+    { gratis_card_price: 502 },
+    { gratis_card_price: 800 },
+  ];
+  for (const patch of invalid)
+    assert.equal(
+      verifiedMemberOffer({
+        ...offer,
+        raw_data: { ...offer.raw_data, ...patch },
+      }),
+      null,
+    );
+  assert.equal(
+    verifiedMemberOffer(offer, null, {
+      tier: "PLATINUM_PLUS",
+      useEligiblePrices: false,
+    }),
+    null,
+  );
+});
