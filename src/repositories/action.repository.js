@@ -4,6 +4,14 @@ const {
   requireWriteResult,
 } = require("../domain/action-recovery-status");
 
+const PENDING_INCREASE = `AND ra.action='FIYAT_ARTIR' AND ra.rank_before=1
+           AND ra.status IN('PENDING','APPROVED','SENDING','AWAITING_RESULT','SENT','SUCCESS')
+           AND ra.created_at>NOW()-INTERVAL '30 minutes'
+           AND NOT EXISTS(
+             SELECT 1 FROM price_change_outcomes pco
+             WHERE pco.action_id=ra.id AND pco.elapsed_minutes=5
+           )`;
+
 function nextLearningRecommendation(item) {
   if (!item) return "Henüz öğrenme verisi yok; sonuç kontrolleri bekleniyor.";
   if (item.paused)
@@ -182,17 +190,28 @@ class ActionRepository {
       await this.db.query(
         `SELECT ra.id,ra.status FROM repricer_actions ra
          WHERE ra.marketplace=$1 AND ra.barcode=$2
-           AND ra.action='FIYAT_ARTIR' AND ra.rank_before=1
-           AND ra.status IN('PENDING','APPROVED','SENDING','AWAITING_RESULT','SENT','SUCCESS')
-           AND ra.created_at>NOW()-INTERVAL '30 minutes'
-           AND NOT EXISTS(
-             SELECT 1 FROM price_change_outcomes pco
-             WHERE pco.action_id=ra.id AND pco.elapsed_minutes=5
-           )
+           ${PENDING_INCREASE}
          ORDER BY ra.created_at DESC LIMIT 1`,
         [String(marketplace).toUpperCase(), barcode],
       )
     ).rows[0];
+  }
+
+  async findPendingIncreaseProbes(barcodes, marketplace = "TRENDYOL") {
+    if (!barcodes.length) return [];
+    return (
+      await this.db.query(
+        `SELECT sku.barcode, pending.id, pending.status
+         FROM unnest($2::text[]) AS sku(barcode)
+         JOIN LATERAL (
+           SELECT ra.id,ra.status FROM repricer_actions ra
+           WHERE ra.marketplace=$1 AND ra.barcode=sku.barcode
+             ${PENDING_INCREASE}
+           ORDER BY ra.created_at DESC LIMIT 1
+         ) pending ON TRUE`,
+        [String(marketplace).toUpperCase(), barcodes],
+      )
+    ).rows;
   }
 
   async createBuyboxRecovery(action) {

@@ -85,15 +85,26 @@ async function enrichMetricWithRepricerDiagnostics(
   const previewByBarcode = new Map(
     previews.map((preview) => [preview.barcode, preview]),
   );
+  const probes = barcodes.filter((barcode) => {
+    const preview = previewByBarcode.get(barcode);
+    return preview?.action === "FIYAT_ARTIR" && Number(preview.rank) === 1;
+  });
+  const openRows = await actions?.findOpenForBarcodes?.(barcodes, marketplace);
+  const pendingRows = probes.length
+    ? await actions?.findPendingIncreaseProbes?.(probes, marketplace)
+    : [];
+  const open = openRows && new Set(openRows.map((r) => r.barcode));
+  const pending = pendingRows && new Set(pendingRows.map((r) => r.barcode));
   const items = [];
   for (const row of data.items) {
     const preview = previewByBarcode.get(row.barcode);
-    const [openAction, increaseProbe] = await Promise.all([
-      actions?.findOpen?.(row.barcode, undefined, null, marketplace),
-      preview?.action === "FIYAT_ARTIR" && Number(preview.rank) === 1
-        ? actions?.findPendingIncreaseProbe?.(row.barcode, marketplace)
-        : null,
-    ]);
+    const openAction = open
+      ? open.has(row.barcode)
+      : await actions?.findOpen?.(row.barcode, undefined, null, marketplace);
+    const increaseProbe = pending
+      ? pending.has(row.barcode)
+      : probes.includes(row.barcode) &&
+        (await actions?.findPendingIncreaseProbe?.(row.barcode, marketplace));
     items.push({
       ...row,
       ...summarizeRepricerDecision(preview, {

@@ -95,6 +95,7 @@ class DashboardRepository {
   constructor(db) {
     this.db = db;
     this.cache = new Map();
+    this.loading = new Map();
   }
 
   async get({ fresh = false, marketplace = "TRENDYOL" } = {}) {
@@ -103,6 +104,50 @@ class DashboardRepository {
     ).toUpperCase();
     const cached = this.cache.get(normalizedMarketplace);
     if (!fresh && cached && Date.now() < cached.expiresAt) return cached.data;
+    if (!fresh && this.loading.has(normalizedMarketplace))
+      return this.loading.get(normalizedMarketplace);
+
+    const pending = this.readSummary(normalizedMarketplace);
+    this.loading.set(normalizedMarketplace, pending);
+    try {
+      const data = await pending;
+      if (this.loading.get(normalizedMarketplace) === pending)
+        this.cache.set(normalizedMarketplace, {
+          data,
+          expiresAt: Date.now() + 60000,
+        });
+      return data;
+    } finally {
+      if (this.loading.get(normalizedMarketplace) === pending)
+        this.loading.delete(normalizedMarketplace);
+    }
+  }
+
+  // Each market reads all indicators on one connection. Do not let a parallel
+  // bitmap/hash plan exhaust shared memory while price jobs need the pool.
+  async readSummary(marketplace) {
+    if (!this.db.connect) return this.loadIndicators(this.db, marketplace);
+    const client = await this.db.connect();
+    let discard = false;
+    try {
+      await client.query("BEGIN READ ONLY");
+      await client.query("SET LOCAL max_parallel_workers_per_gather = 0");
+      const data = await this.loadIndicators(client, marketplace);
+      await client.query("COMMIT");
+      return data;
+    } catch (error) {
+      try {
+        await client.query("ROLLBACK");
+      } catch {
+        discard = true;
+      }
+      throw error;
+    } finally {
+      client.release(discard);
+    }
+  }
+
+  async loadIndicators(client, normalizedMarketplace) {
     const [
       kpis,
       categories,
@@ -115,8 +160,8 @@ class DashboardRepository {
       jobs,
       error,
       settings,
-    ] = await Promise.all([
-      this.db.query(
+    ] = [
+      await client.query(
         `SELECT
         COUNT(*)::int total_products,
         COUNT(*) FILTER(WHERE is_active)::int active_products,
@@ -145,7 +190,7 @@ class DashboardRepository {
         FROM products WHERE marketplace=$1`,
         [normalizedMarketplace],
       ),
-      this.db.query(
+      await client.query(
         `SELECT COALESCE(NULLIF(TRIM(category_name),''),'Kategori Yok') name,COUNT(*)::int count,
         ROUND(AVG(calculated_net_margin)::numeric,2) margin
         FROM products
@@ -154,7 +199,7 @@ class DashboardRepository {
         ORDER BY count DESC LIMIT 12`,
         [normalizedMarketplace],
       ),
-      this.db.query(
+      await client.query(
         `SELECT DATE(created_at) AS "day",COUNT(*)::int count,
         COUNT(*) FILTER(WHERE status IN('SUCCESS','SENT','DRY_RUN'))::int successful,
         COUNT(*) FILTER(WHERE status='FAILED')::int failed
@@ -162,7 +207,7 @@ class DashboardRepository {
         GROUP BY DATE(created_at) ORDER BY day`,
         [normalizedMarketplace],
       ),
-      this.db.query(
+      await client.query(
         `SELECT DATE(checked_at) AS "day",
         COUNT(*) FILTER(WHERE buybox_won=TRUE)::int won,
         COUNT(*) FILTER(WHERE buybox_lost=TRUE)::int lost,
@@ -171,7 +216,7 @@ class DashboardRepository {
         GROUP BY DATE(checked_at) ORDER BY day`,
         [normalizedMarketplace],
       ),
-      this.db.query(
+      await client.query(
         `SELECT COALESCE(ra.strategy,'Belirsiz') name,
         COUNT(*)::int attempts,
         COUNT(*) FILTER(WHERE rr.target_achieved=TRUE)::int successes,
@@ -181,7 +226,7 @@ class DashboardRepository {
         GROUP BY ra.strategy ORDER BY attempts DESC`,
         [normalizedMarketplace],
       ),
-      this.db.query(
+      await client.query(
         `SELECT CASE
           WHEN learned_price_cut_tl<=0.50 THEN '0-0,50 TL'
           WHEN learned_price_cut_tl<=1 THEN '0,51-1 TL'
@@ -192,14 +237,14 @@ class DashboardRepository {
         GROUP BY 1 ORDER BY MIN(learned_price_cut_tl)`,
         [normalizedMarketplace],
       ),
-      this.db.query(
+      await client.query(
         `SELECT barcode,product_name,calculated_net_profit value,calculated_net_margin margin
         FROM products WHERE marketplace=$1 AND is_active=TRUE AND stock_quantity>0
           AND calculated_net_profit IS NOT NULL
         ORDER BY calculated_net_profit DESC LIMIT 7`,
         [normalizedMarketplace],
       ),
-      this.db.query(
+      await client.query(
         `SELECT barcode,product_name,calculated_net_profit value,calculated_net_margin margin,
         CASE WHEN my_price<min_price THEN 'Minimum fiyat altı' WHEN calculated_net_profit<0 THEN 'Zarar' ELSE 'Düşük marj' END reason
         FROM products WHERE marketplace=$1 AND is_active=TRUE AND stock_quantity>0
@@ -207,20 +252,20 @@ class DashboardRepository {
         ORDER BY calculated_net_margin ASC LIMIT 7`,
         [normalizedMarketplace],
       ),
-      this.db.query(
+      await client.query(
         `SELECT DISTINCT ON(job_name) job_name,status AS last_status,
            started_at AS last_started_at,finished_at AS last_finished_at,error
            FROM job_runs ORDER BY job_name,started_at DESC`,
       ),
-      this.db.query(
+      await client.query(
         `SELECT message,created_at FROM integration_logs WHERE level='ERROR' ORDER BY created_at DESC LIMIT 1`,
       ),
-      this.db.query(
+      await client.query(
         `SELECT key,value FROM system_settings
          WHERE key IN('global_dry_run','global_repricer_enabled','maintenance_mode')`,
       ),
-    ]);
-    const data = {
+    ];
+    return {
       kpis: kpis.rows[0],
       charts: {
         categories: categories.rows,
@@ -237,11 +282,6 @@ class DashboardRepository {
         settings.rows.map((row) => [row.key, row.value]),
       ),
     };
-    this.cache.set(normalizedMarketplace, {
-      data,
-      expiresAt: Date.now() + 60000,
-    });
-    return data;
   }
 
   async refresh(marketplace = "TRENDYOL") {
