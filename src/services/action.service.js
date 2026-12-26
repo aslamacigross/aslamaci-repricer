@@ -709,17 +709,26 @@ class ActionService {
         "MARKET_PRICE_MISMATCH",
         "PRICE_EVIDENCE_CHANGED",
       ].includes(error.code);
-      await this.actions.updateStatus(id, stale ? "STALE" : "FAILED", {
-        expectedStatus: "SENDING",
-        actor,
-        error: error.message,
-      });
-      await this.audit.record({
-        actor,
-        action: stale ? "PRICE_ACTION_STALE" : "PRICE_ACTION_FAILED",
-        entityType: "repricer_action",
-        entityId: String(id),
-        after: { code: error.code || "PRICE_ACTION_FAILED" },
+      // No transport started. Keep the failure and its audit together even
+      // when the pool cannot supply a second connection (as in HB).
+      await this.withTransaction(async (client) => {
+        const changed = await this.actions.updateStatus(
+          id,
+          stale ? "STALE" : "FAILED",
+          { expectedStatus: "SENDING", actor, error: error.message },
+          client,
+        );
+        if (!changed) return;
+        await this.audit.record(
+          {
+            actor,
+            action: stale ? "PRICE_ACTION_STALE" : "PRICE_ACTION_FAILED",
+            entityType: "repricer_action",
+            entityId: String(id),
+            after: { code: error.code || "PRICE_ACTION_FAILED" },
+          },
+          client,
+        );
       });
       if (error.code === "MARKET_PRICE_MISMATCH")
         await observeUnsentOwnPrice(this.actions, locked, driftPrice);

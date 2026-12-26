@@ -392,6 +392,86 @@ for (const m of ["TRENDYOL", "HEPSIBURADA"]) {
   );
 }
 
+for (const reason of ["FAILED", "STALE"]) {
+  test(
+    "TY pre-dispatch " +
+      reason +
+      " commits only with its audit on the same client",
+    async () => {
+      const {
+        items: [a],
+      } = await generate("TRENDYOL");
+      await approval.approve(a.id, "audit-test");
+      const {
+        AuditRepository,
+      } = require("../../src/repositories/audit.repository");
+      const records = new AuditRepository(db);
+      let called = false;
+      approval.audit.record = async (entry, client) => {
+        assert.equal(entry.action, "PRICE_ACTION_" + reason);
+        await records.record(entry, client);
+        called = true;
+        throw new Error("injected atomic write interruption");
+      };
+      if (reason === "FAILED") provider.TRENDYOL.missing = true;
+      else provider.TRENDYOL.price = 999;
+      await assert.rejects(
+        approval.apply(a.id, "isolated-test"),
+        /injected atomic/,
+      );
+      assert.equal(called, true);
+      const state = await actions.get(a.id);
+      assert.equal(state.status, "SENDING");
+      assert.equal(state.sent_at, null);
+      assert.equal(state.batch_id, null);
+      assert.equal(posts.TRENDYOL, 0);
+      const audit = await db.query(
+        "SELECT id FROM audit_logs WHERE entity_type='repricer_action' AND entity_id=$1 AND action=$2",
+        [String(a.id), "PRICE_ACTION_" + reason],
+      );
+      assert.equal(audit.rows.length, 0);
+      await assert.rejects(approval.apply(a.id, "no-replay"));
+      assert.equal(posts.TRENDYOL, 0);
+    },
+  );
+  test(
+    "TY pre-dispatch " +
+      reason +
+      " uses the held connection even when a second checkout would time out",
+    async () => {
+      const {
+        items: [a],
+      } = await generate("TRENDYOL");
+      await approval.approve(a.id, "audit-test");
+      const {
+        AuditRepository,
+      } = require("../../src/repositories/audit.repository");
+      const records = new AuditRepository({
+        query: async () => {
+          throw new Error("timeout exceeded when trying to connect");
+        },
+      });
+      approval.audit.record = records.record.bind(records);
+      if (reason === "FAILED") provider.TRENDYOL.missing = true;
+      else provider.TRENDYOL.price = 999;
+      await assert.rejects(approval.apply(a.id, "isolated-test"), {
+        code:
+          reason === "FAILED"
+            ? "MARKET_PRODUCT_NOT_FOUND"
+            : "MARKET_PRICE_MISMATCH",
+      });
+      assert.equal((await actions.get(a.id)).status, reason);
+      const audit = await db.query(
+        "SELECT id FROM audit_logs WHERE entity_type='repricer_action' AND entity_id=$1 AND action=$2",
+        [String(a.id), "PRICE_ACTION_" + reason],
+      );
+      assert.equal(audit.rows.length, 1);
+      await db.query("DELETE FROM audit_logs WHERE id=$1", [audit.rows[0].id]);
+      assert.equal(posts.TRENDYOL, 0);
+    },
+  );
+}
+
 async function submitted(marketplace, age = 61) {
   const generated = await generate(marketplace);
   assert.equal(generated.created, 1, JSON.stringify(generated));
