@@ -29,8 +29,8 @@ class PriceDispatchGate {
     this.deployment = process.env.RAILWAY_DEPLOYMENT_ID || null;
   }
 
-  async #change(change, beforeCommit) {
-    return this.withTransaction(async (client) => {
+  async #change(change, beforeCommit, transact = this.withTransaction) {
+    return transact(async (client) => {
       await client.query(
         "INSERT INTO system_settings(key, value) VALUES ($1, $2::jsonb) ON CONFLICT (key) DO NOTHING",
         [KEY, JSON.stringify(INITIAL)],
@@ -95,20 +95,65 @@ class PriceDispatchGate {
       if (state.closed || this.#stopping) throw dispatchPaused();
       return { ...state, tickets: [...state.tickets, ticket] };
     });
+    const owns = (item) =>
+      item.id === ticket.id &&
+      item.owner === ticket.owner &&
+      item.marketplace === ticket.marketplace &&
+      item.actionId === ticket.actionId &&
+      item.deployment === ticket.deployment;
     let persistenceUncertain = false;
+    let finished = false;
+    // Only this invocation can finish its own ticket, once. For a durable
+    // receipt, reuse the released transaction's client before it goes back
+    // to the pool. No connection is held while waiting for the provider.
+    const finish = async (transact) => {
+      if (finished) return;
+      finished = true;
+      try {
+        await this.#change(
+          (state) => {
+            const current = state.tickets.find(owns);
+            if (
+              !current ||
+              !["preparing", "authorized"].includes(current.phase)
+            )
+              throw dispatchPaused();
+            if (persistenceUncertain) {
+              current.phase = "requires_reconciliation";
+              return state;
+            }
+            return {
+              ...state,
+              tickets: state.tickets.filter((item) => item !== current),
+            };
+          },
+          undefined,
+          transact,
+        );
+      } catch (error) {
+        // A failed close must not undo a receipt or manufacture quiescence.
+        logger.error("price_dispatch_ticket_cleanup_failed", {
+          ticketId: ticket.id,
+          actionId: ticket.actionId,
+          owner: ticket.owner,
+          code: error.code || error.name,
+        });
+      }
+    };
     try {
       return await apply(async (send, authorize) => {
         let response;
         try {
           await this.#change(
             async (state, client) => {
-              const current = state.tickets.find(({ id }) => id === ticket.id);
-              if (
-                state.closed ||
-                this.#stopping ||
-                current?.phase !== "preparing"
-              )
-                throw dispatchPaused();
+              const current = state.tickets.find(owns);
+              if (current?.phase !== "preparing")
+                throw new AppError(
+                  "Gönderim kaydı başka bir işlemde",
+                  409,
+                  "ACTION_STATE_CHANGED",
+                );
+              if (state.closed || this.#stopping) throw dispatchPaused();
               if (authorize) await authorize(client);
               current.phase = "authorized";
               return state;
@@ -138,7 +183,7 @@ class PriceDispatchGate {
         const result = await response;
         if (result.failed) throw result.error;
         return result.value;
-      });
+      }, finish);
     } catch (error) {
       persistenceUncertain ||= [
         "HB_SUBMISSION_PERSISTENCE_UNCERTAIN",
@@ -146,27 +191,7 @@ class PriceDispatchGate {
       ].includes(error.code);
       throw error;
     } finally {
-      try {
-        await this.#change((state) => {
-          if (persistenceUncertain) {
-            const current = state.tickets.find(({ id }) => id === ticket.id);
-            if (current) current.phase = "requires_reconciliation";
-            return state;
-          }
-          return {
-            ...state,
-            tickets: state.tickets.filter(({ id }) => id !== ticket.id),
-          };
-        });
-      } catch {
-        // Leave the durable ticket for the operator. DB loss must not
-        // manufacture quiescence or replace the actual apply result.
-        logger.error("price_dispatch_ticket_cleanup_failed", {
-          ticketId: ticket.id,
-          actionId: ticket.actionId,
-          owner: this.owner,
-        });
-      }
+      await finish();
     }
   }
 

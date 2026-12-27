@@ -107,9 +107,42 @@ async function assertOrdinaryDispatchSnapshot({
   expected,
   products,
   repricer,
+  client,
+  requireClaim,
 }) {
-  const observed = await products.get(action.barcode, action.marketplace);
-  const global = await repricer.globalSettings();
+  // Serialize the final authorization with receipt persistence, not with
+  // the provider wait. An action read before the last GET may no longer
+  // own this request when it reaches the front of the gate queue.
+  if (requireClaim) {
+    const claim = await client.query(
+      `SELECT id FROM repricer_actions
+       WHERE id=$1 AND marketplace=$2 AND barcode=$3 AND idempotency_key=$4
+         AND proposed_price=$5 AND old_price=$6 AND status='SENDING'
+         AND sent_at IS NULL AND batch_id IS NULL AND verified_at IS NULL
+         AND api_response->'dispatchReceipt' IS NULL AND api_response->'dispatch' IS NULL
+       FOR UPDATE`,
+      [
+        action.id,
+        action.marketplace,
+        action.barcode,
+        action.idempotency_key,
+        action.proposed_price,
+        action.old_price,
+      ],
+    );
+    if (claim.rowCount !== 1)
+      throw new AppError(
+        "Gönderim sahipliği veya makbuz değişti",
+        409,
+        "ACTION_STATE_CHANGED",
+      );
+  }
+  const observed = await products.get(
+    action.barcode,
+    action.marketplace,
+    client,
+  );
+  const global = await repricer.globalSettings(client);
   if (!observed || dispatchSnapshot(observed, global) !== expected)
     throw new AppError(
       "Fiyat gönderiminden önceki ekonomik veya politika kanıtı değişti",

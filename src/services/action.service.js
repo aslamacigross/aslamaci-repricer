@@ -449,13 +449,17 @@ class ActionService {
   }
 
   async apply(id, actor) {
-    const apply = (dispatch) => this.#apply(id, actor, dispatch);
+    const apply = (dispatch, finish) =>
+      this.#apply(id, actor, dispatch, finish);
     return this.dispatchGate
       ? this.dispatchGate.run(id, "TRENDYOL", apply)
-      : apply((send) => send());
+      : apply(async (send, authorize) => {
+          await authorize();
+          return send();
+        });
   }
 
-  async #apply(id, actor, dispatch) {
+  async #apply(id, actor, dispatch, finish) {
     const preparation = await this.withTransaction(async (client) => {
       const locked = (
         await client.query(
@@ -507,7 +511,7 @@ class ActionService {
           409,
           "OPEN_ACTION_EXISTS",
         );
-      const global = await this.repricer.globalSettings();
+      const global = await this.repricer.globalSettings(client);
       const settings = product.settings || {};
       const effectiveSettings = {
         ...settings,
@@ -616,7 +620,7 @@ class ActionService {
           "MARKET_PRODUCT_NOT_FOUND",
         );
       const marketPrice = roundMoney(marketProduct.salePrice);
-      await this.actions.recordMarketPreflight(id, marketPrice);
+      await this.actions.recordMarketPreflight(id, marketPrice, locked);
       if (
         marketPrice > 0 &&
         marketPrice !== roundMoney(locked.old_price) &&
@@ -649,25 +653,30 @@ class ActionService {
           409,
           "MARKET_PRODUCT_UNAVAILABLE",
         );
-      await assertOrdinaryDispatchSnapshot({
-        action: locked,
-        expected: preparation.expectedDispatch,
-        products: this.products,
-        repricer: this.repricer,
-      });
-      response = await dispatch((permit) => {
-        dispatchStarted = true;
-        return this.trendyol.updatePrices(
-          [
-            {
-              barcode: locked.barcode,
-              salePrice: Number(locked.proposed_price),
-              listPrice: Number(locked.proposed_price),
-            },
-          ],
-          { dryRun: false, ...(permit && { dispatchPermit: permit }) },
-        );
-      });
+      response = await dispatch(
+        (permit) => {
+          dispatchStarted = true;
+          return this.trendyol.updatePrices(
+            [
+              {
+                barcode: locked.barcode,
+                salePrice: Number(locked.proposed_price),
+                listPrice: Number(locked.proposed_price),
+              },
+            ],
+            { dryRun: false, ...(permit && { dispatchPermit: permit }) },
+          );
+        },
+        (client) =>
+          assertOrdinaryDispatchSnapshot({
+            action: locked,
+            expected: preparation.expectedDispatch,
+            products: this.products,
+            repricer: this.repricer,
+            requireClaim: Boolean(this.dispatchGate),
+            client,
+          }),
+      );
       batchId = response.batchRequestId || response.batchId || null;
       if (!batchId)
         throw new AppError(
@@ -676,6 +685,8 @@ class ActionService {
           "MARKET_BATCH_ID_MISSING",
         );
     } catch (error) {
+      if (!dispatchStarted && error.code === "ACTION_STATE_CHANGED")
+        throw error;
       if (!dispatchStarted && error.code === "PRICE_DISPATCH_PAUSED") {
         await this.actions.releaseUnsentClaim(locked);
         throw error;
@@ -766,17 +777,19 @@ class ActionService {
           client,
         );
         return updated;
-      });
+      }, finish);
     } catch {
       try {
-        return await this.withTransaction((client) =>
-          this.actions.recordTrendyolSubmission(
-            id,
-            batchId,
-            actor,
-            { ...receipt, auditPending: true },
-            client,
-          ),
+        return await this.withTransaction(
+          (client) =>
+            this.actions.recordTrendyolSubmission(
+              id,
+              batchId,
+              actor,
+              { ...receipt, auditPending: true },
+              client,
+            ),
+          finish,
         );
       } catch {
         throw new AppError(

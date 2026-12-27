@@ -1,5 +1,9 @@
+const { transactionFor } = require("../utils/transaction");
 const { ProductRepository } = require("./product.repository");
-const { inspectTarget, targetInputs } = require("../domain/candidate-economics");
+const {
+  inspectTarget,
+  targetInputs,
+} = require("../domain/candidate-economics");
 const { calculateNetMargin } = require("../domain/pricing");
 const {
   describeRecoveryStatus,
@@ -64,22 +68,7 @@ class ActionRepository {
   constructor(db, withTransaction, { costEngine } = {}) {
     this.db = db;
     this.costEngine = costEngine;
-    this.withTransaction =
-      withTransaction ||
-      (async (work) => {
-        const client = await db.connect();
-        try {
-          await client.query("BEGIN");
-          const result = await work(client);
-          await client.query("COMMIT");
-          return result;
-        } catch (error) {
-          await client.query("ROLLBACK");
-          throw error;
-        } finally {
-          client.release();
-        }
-      });
+    this.withTransaction = withTransaction || transactionFor(db);
   }
 
   async list({ status, barcode, marketplace, page = 1, limit = 50 }) {
@@ -411,12 +400,17 @@ class ActionRepository {
     ).rows;
   }
 
-  async recordMarketPreflight(id, price) {
+  async recordMarketPreflight(id, price, claim) {
     const result = await this.db.query(
       `UPDATE repricer_actions SET market_price_before=$2,
          market_price_checked_at=NOW(),
-         updated_at=NOW() WHERE id=$1 AND status<>'RECONCILED_UNKNOWN' RETURNING *`,
-      [id, price],
+         updated_at=NOW() WHERE id=$1 AND status<>'RECONCILED_UNKNOWN'
+         AND ($3::boolean IS FALSE OR
+           (status='SENDING' AND idempotency_key=$4 AND batch_id IS NULL
+            AND verified_at IS NULL AND sent_at IS NULL
+            AND api_response->'dispatchReceipt' IS NULL
+            AND api_response->'dispatch' IS NULL)) RETURNING *`,
+      [id, price, Boolean(claim), claim?.idempotency_key],
     );
     return requireWriteResult(result);
   }

@@ -2,7 +2,8 @@ const {
   HepsiburadaCashEconomyService,
 } = require("./services/hepsiburada-cash-economy.service");
 const { HepsiburadaPilotPolicy } = require("./domain/hepsiburada-pilot");
-const { pool, withTransaction } = require("./config/database");
+const { pool } = require("./config/database");
+const { transactionFor } = require("./utils/transaction");
 const { env } = require("./config/env");
 const { AuthService } = require("./services/auth.service");
 const { TrendyolService } = require("./services/trendyol.service");
@@ -88,24 +89,6 @@ const { OpportunityService } = require("./services/opportunity.service");
 const { ContentRepository } = require("./repositories/content.repository");
 const { ContentService } = require("./services/content.service");
 const { DeterministicContentProvider } = require("./services/content-provider");
-
-function transactionFor(db) {
-  if (db === pool) return withTransaction;
-  return async (work) => {
-    const client = await db.connect();
-    try {
-      await client.query("BEGIN");
-      const result = await work(client);
-      await client.query("COMMIT");
-      return result;
-    } catch (error) {
-      await client.query("ROLLBACK");
-      throw error;
-    } finally {
-      client.release();
-    }
-  };
-}
 
 function createContainer(overrides = {}) {
   const db = overrides.db || pool;

@@ -1,3 +1,4 @@
+const { transactionFor } = require("../utils/transaction");
 const { Pool } = require("pg");
 const { env } = require("./env");
 const { observeDatabase } = require("../observability/request-metrics");
@@ -11,19 +12,6 @@ const rawPool = new Pool({
 });
 const pool = observeDatabase(rawPool);
 
-async function withTransaction(work) {
-  const client = await pool.connect();
-  try {
-    await client.query("BEGIN");
-    const result = await work(client);
-    await client.query("COMMIT");
-    return result;
-  } catch (error) {
-    await client.query("ROLLBACK");
-    throw error;
-  } finally {
-    client.release();
-  }
-}
+const withTransaction = transactionFor(pool);
 
 module.exports = { pool, withTransaction };

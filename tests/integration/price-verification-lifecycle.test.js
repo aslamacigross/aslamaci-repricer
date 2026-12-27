@@ -2248,3 +2248,237 @@ for (const m of ["TRENDYOL", "HEPSIBURADA"]) {
     assert.equal(posts[m], 0);
   });
 }
+
+// No provider I/O. The fault injection is at the pool checkout boundary.
+for (const marketplace of ["TRENDYOL", "HEPSIBURADA"]) {
+  test(
+    marketplace +
+      ": pool pressure never requires a second client for claim or final ordinary settings",
+    async () => {
+      const [action] = (await generate(marketplace)).items;
+      await approval.approve(action.id, "human");
+      const settings = repricer.settings;
+      const read = settings.getAll.bind(settings);
+      const clients = [];
+      settings.getAll = async (connection) => {
+        if (connection === db || !connection)
+          throw new Error("timeout exceeded when trying to connect");
+        clients.push(connection);
+        return read(connection);
+      };
+      await executors[marketplace].apply(action.id, "worker");
+      assert.equal(clients.length, 2);
+      assert.equal(posts[marketplace], 1);
+      assert.equal((await actions.get(action.id)).status, "AWAITING_RESULT");
+    },
+  );
+  test(
+    marketplace +
+      ": pool pressure does not strand the caller ticket after the receipt commit",
+    async () => {
+      const [action] = (await generate(marketplace)).items;
+      await approval.approve(action.id, "human");
+      const record = actions.recordSubmission.bind(actions);
+      let accepted = false;
+      actions.recordSubmission = async (...args) => {
+        const result = await record(...args);
+        accepted = true;
+        return result;
+      };
+      let extra = 0;
+      const owner = new PriceDispatchGate(db, (work) => {
+        if (accepted) {
+          extra++;
+          throw new Error("timeout exceeded when trying to connect");
+        }
+        return actions.withTransaction(work);
+      });
+      executors[marketplace].dispatchGate = owner;
+      await executors[marketplace].apply(action.id, "worker");
+      const saved = await actions.get(action.id);
+      assert.ok(saved.batch_id);
+      assert.equal(saved.status, "AWAITING_RESULT");
+      assert.equal(extra, 0);
+      assert.deepEqual((await gate.status()).tickets, []);
+      assert.equal(posts[marketplace], 1);
+    },
+  );
+  test(
+    marketplace +
+      ": pool pressure never authorizes a stale settings snapshot queued behind the gate",
+    async () => {
+      const [action] = (await generate(marketplace)).items;
+      await approval.approve(action.id, "human");
+      let count = 0;
+      const owner = new PriceDispatchGate(db, (work) => {
+        if (++count !== 2) return actions.withTransaction(work);
+        return db
+          .query(
+            "UPDATE system_settings SET value='true' WHERE key='global_dry_run'",
+          )
+          .then(() => actions.withTransaction(work));
+      });
+      executors[marketplace].dispatchGate = owner;
+      await assert.rejects(executors[marketplace].apply(action.id, "worker"), {
+        code: "PRICE_EVIDENCE_CHANGED",
+      });
+      assert.equal((await actions.get(action.id)).status, "STALE");
+      assert.equal(posts[marketplace], 0);
+      assert.deepEqual((await gate.status()).tickets, []);
+    },
+  );
+  test(
+    marketplace +
+      ": ticket owner change during POST preserves the new owner and the receipt",
+    async () => {
+      const [action] = (await generate(marketplace)).items;
+      await approval.approve(action.id, "human");
+      const response = barrier();
+      provider[marketplace].beforeResponse = async () => {
+        await response.ready;
+        await db.query(
+          `UPDATE system_settings SET value=jsonb_set(value,'{tickets,0,owner}','"other-instance"'::jsonb) WHERE key='price_dispatch_gate_v1'`,
+        );
+      };
+      const applying = executors[marketplace].apply(action.id, "worker");
+      response.resolve();
+      await applying;
+      const saved = await actions.get(action.id);
+      assert.equal(saved.status, "AWAITING_RESULT");
+      assert.ok(saved.api_response?.dispatchReceipt);
+      const state = await gate.setClosed(true);
+      assert.equal(state.quiescent, false);
+      assert.equal(state.tickets[0].owner, "other-instance");
+      await assert.rejects(gate.setClosed(false));
+      assert.equal(posts[marketplace], 1);
+    },
+  );
+  test(
+    marketplace +
+      ": ticket write failure after durable receipt never rolls back acceptance or repeats POST",
+    async () => {
+      const [action] = (await generate(marketplace)).items;
+      await approval.approve(action.id, "human");
+      const record = actions.recordSubmission.bind(actions);
+      actions.recordSubmission = async (...args) => {
+        const saved = await record(...args);
+        // Database-side failure specific to ticket retirement. The receipt must
+        // already be committed even when the final write is rejected.
+        await args
+          .at(-1)
+          .query(
+            `ALTER TABLE system_settings ADD CONSTRAINT test_keep_ticket CHECK (key<>'price_dispatch_gate_v1' OR jsonb_array_length(value->'tickets')>0)`,
+          );
+        return saved;
+      };
+      try {
+        await executors[marketplace].apply(action.id, "worker");
+        const saved = await actions.get(action.id);
+        assert.equal(saved.status, "AWAITING_RESULT");
+        assert.ok(saved.api_response?.dispatchReceipt);
+        await db.query(
+          "ALTER TABLE system_settings DROP CONSTRAINT test_keep_ticket",
+        );
+        const state = await gate.setClosed(true);
+        assert.equal(state.quiescent, false);
+        assert.equal(state.tickets.length, 1);
+        assert.equal(state.tickets[0].owner, gate.owner);
+        await assert.rejects(gate.setClosed(false));
+        await assert.rejects(
+          executors[marketplace].apply(action.id, "worker"),
+          { code: "PRICE_DISPATCH_PAUSED" },
+        );
+        assert.equal(posts[marketplace], 1);
+      } finally {
+        await db.query(
+          "ALTER TABLE system_settings DROP CONSTRAINT IF EXISTS test_keep_ticket",
+        );
+      }
+    },
+  );
+}
+
+for (const marketplace of ["TRENDYOL", "HEPSIBURADA"]) {
+  test(
+    marketplace +
+      ": a late receipt obtained after the final GET wins over a queued dispatch",
+    async () => {
+      const [action] = (await generate(marketplace)).items;
+      await approval.approve(action.id, "human");
+      let n = 0;
+      executors[marketplace].dispatchGate = new PriceDispatchGate(
+        db,
+        async (work) => {
+          if (++n === 2)
+            await actions.withTransaction((client) =>
+              actions.recordSubmission(
+                action.id,
+                marketplace,
+                "prior-confirmation",
+                "prior-owner",
+                { dispatchReceipt: { outcome: "ACCEPTED" } },
+                client,
+              ),
+            );
+          return actions.withTransaction(work);
+        },
+      );
+      await assert.rejects(executors[marketplace].apply(action.id, "worker"), {
+        code: "ACTION_STATE_CHANGED",
+      });
+      assert.equal(posts[marketplace], 0);
+      assert.equal(
+        (await actions.get(action.id)).batch_id,
+        "prior-confirmation",
+      );
+      assert.equal((await actions.get(action.id)).status, "AWAITING_RESULT");
+      await assert.rejects(executors[marketplace].apply(action.id, "worker"), {
+        code: "DUPLICATE_APPLY",
+      });
+      assert.equal(posts[marketplace], 0);
+    },
+  );
+}
+
+for (const marketplace of ["TRENDYOL", "HEPSIBURADA"]) {
+  for (const [name, query] of [
+    [
+      "cost",
+      "UPDATE products SET calculated_product_cost=1400 WHERE marketplace=$1 AND barcode='VERIFY'",
+    ],
+    [
+      "profit policy",
+      "UPDATE product_settings SET minimum_profit_tl=730 WHERE marketplace=$1 AND barcode='VERIFY'",
+    ],
+    [
+      "mode",
+      "UPDATE product_settings SET mode='MANUAL' WHERE marketplace=$1 AND barcode='VERIFY'",
+    ],
+    [
+      "tariff",
+      "UPDATE shipping_costs SET cost_ex_vat=500,cost_inc_vat=600 WHERE marketplace=$1",
+    ],
+  ]) {
+    test(
+      marketplace + ": queued gate sees changed " + name + " after final GET",
+      async () => {
+        const [action] = (await generate(marketplace)).items;
+        await approval.approve(action.id, "human");
+        let count = 0;
+        executors[marketplace].dispatchGate = new PriceDispatchGate(
+          db,
+          async (work) => {
+            if (++count === 2)
+              assert.equal((await db.query(query, [marketplace])).rowCount, 1);
+            return actions.withTransaction(work);
+          },
+        );
+        await assert.rejects(executors[marketplace].apply(action.id, "worker"));
+        assert.ok(count >= 2);
+        assert.equal((await actions.get(action.id)).status, "STALE");
+        assert.equal(posts[marketplace], 0);
+        assert.deepEqual((await gate.status()).tickets, []);
+      },
+    );
+  }
+}

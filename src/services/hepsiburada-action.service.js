@@ -450,7 +450,8 @@ class HepsiburadaActionService {
   }
 
   async apply(id, actor) {
-    const apply = (dispatch) => this.#apply(id, actor, dispatch);
+    const apply = (dispatch, finish) =>
+      this.#apply(id, actor, dispatch, finish);
     return this.dispatchGate
       ? this.dispatchGate.run(id, "HEPSIBURADA", apply)
       : apply(async (send, authorize) => {
@@ -459,7 +460,7 @@ class HepsiburadaActionService {
         });
   }
 
-  async #apply(id, actor, dispatch) {
+  async #apply(id, actor, dispatch, finish) {
     const preparation = await this.withTransaction(async (client) => {
       const locked = (
         await client.query(
@@ -542,9 +543,7 @@ class HepsiburadaActionService {
           409,
           "OPEN_ACTION_EXISTS",
         );
-      const global = await this.repricer.globalSettings(
-        locked.safety_checks?.hbFloorRecovery ? client : undefined,
-      );
+      const global = await this.repricer.globalSettings(client);
       const settings = product.settings || {};
       const effectiveSettings = {
         ...settings,
@@ -721,7 +720,7 @@ class HepsiburadaActionService {
         listing,
         Boolean(locked.safety_checks?.hbFloorRecovery),
       );
-      await this.actions.recordMarketPreflight(id, marketPrice);
+      await this.actions.recordMarketPreflight(id, marketPrice, locked);
       if (
         marketPrice > 0 &&
         marketPrice !== roundMoney(locked.old_price) &&
@@ -818,17 +817,6 @@ class HepsiburadaActionService {
           latestQuote,
         );
       }
-      if (
-        !locked.safety_checks?.hbFloorRecovery &&
-        !locked.safety_checks?.hbPilot &&
-        !locked.safety_checks?.hbCash
-      )
-        await assertOrdinaryDispatchSnapshot({
-          action: locked,
-          expected: preparation.expectedDispatch,
-          products: this.products,
-          repricer: this.repricer,
-        });
       submission = await dispatch(
         (permit) => {
           dispatchStarted = true;
@@ -841,10 +829,26 @@ class HepsiburadaActionService {
             permit,
           );
         },
-        this.uploadBackpressure &&
-          ((client) => this.uploadBackpressure.assertCooldownElapsed(client)),
+        async (client) => {
+          if (
+            !locked.safety_checks?.hbFloorRecovery &&
+            !locked.safety_checks?.hbPilot &&
+            !locked.safety_checks?.hbCash
+          )
+            await assertOrdinaryDispatchSnapshot({
+              action: locked,
+              expected: preparation.expectedDispatch,
+              products: this.products,
+              repricer: this.repricer,
+              requireClaim: Boolean(this.dispatchGate),
+              client,
+            });
+          await this.uploadBackpressure?.assertCooldownElapsed(client);
+        },
       );
     } catch (error) {
+      if (!dispatchStarted && error.code === "ACTION_STATE_CHANGED")
+        throw error;
       if (
         !dispatchStarted &&
         (error.code === "PRICE_DISPATCH_PAUSED" || Number(error.status) === 429)
@@ -981,20 +985,22 @@ class HepsiburadaActionService {
           client,
         );
         return updated;
-      });
+      }, finish);
     } catch {
       // Preserve an accepted upload for normal verification even if the audit
       // sink is broken. The existing JSON receipt retains the transition and an
       // explicit audit debt; never turn a local bookkeeping failure into FAILED.
       try {
-        return await this.withTransaction((client) =>
-          this.persistSubmission(
-            id,
-            submission,
-            actor,
-            { ...receipt, auditPending: true },
-            client,
-          ),
+        return await this.withTransaction(
+          (client) =>
+            this.persistSubmission(
+              id,
+              submission,
+              actor,
+              { ...receipt, auditPending: true },
+              client,
+            ),
+          finish,
         );
       } catch {
         // DB unavailable: SENDING and its pre-dispatch audit were already durable.
