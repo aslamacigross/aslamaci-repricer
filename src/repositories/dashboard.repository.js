@@ -183,9 +183,6 @@ class DashboardRepository {
         COUNT(*) FILTER(WHERE ${sellableSql("products")} AND COALESCE(has_multiple_seller,TRUE)=TRUE AND (rank IS NULL OR buybox_price<=0 OR buybox_updated_at IS NULL OR buybox_updated_at<NOW()-INTERVAL '20 minutes'))::int stale_buybox,
         COUNT(*) FILTER(WHERE is_active=TRUE AND stock_quantity>0 AND auto_update)::int auto_update_enabled,
         ROUND(AVG(calculated_net_margin)::numeric,2) average_margin,
-        (SELECT COUNT(*)::int FROM repricer_actions WHERE marketplace=$1 AND created_at>NOW()-INTERVAL '24 hours') actions_24h,
-        (SELECT COUNT(*)::int FROM repricer_actions WHERE marketplace=$1 AND created_at>NOW()-INTERVAL '24 hours' AND status IN('SUCCESS','SENT','AWAITING_RESULT','DRY_RUN')) successful_actions_24h,
-        (SELECT COUNT(*)::int FROM repricer_actions WHERE marketplace=$1 AND created_at>NOW()-INTERVAL '24 hours' AND status='FAILED') failed_actions_24h,
         (SELECT COUNT(*)::int FROM repricer_actions WHERE marketplace=$1 AND updated_at>NOW()-INTERVAL '24 hours' AND status='RECONCILED_UNKNOWN') reconciled_unknown_actions_24h
         FROM products WHERE marketplace=$1`,
         [normalizedMarketplace],
@@ -202,7 +199,11 @@ class DashboardRepository {
       await client.query(
         `SELECT DATE(created_at) AS "day",COUNT(*)::int count,
         COUNT(*) FILTER(WHERE status IN('SUCCESS','SENT','DRY_RUN'))::int successful,
-        COUNT(*) FILTER(WHERE status='FAILED')::int failed
+        COUNT(*) FILTER(WHERE status='FAILED')::int failed,
+        COUNT(*) FILTER(WHERE created_at>NOW()-INTERVAL '24 hours')::int recent,
+        COUNT(*) FILTER(WHERE status IN('SUCCESS','SENT','AWAITING_RESULT','DRY_RUN')
+          AND created_at>NOW()-INTERVAL '24 hours')::int recent_ok,
+        COUNT(*) FILTER(WHERE status='FAILED' AND created_at>NOW()-INTERVAL '24 hours')::int recent_failed
         FROM repricer_actions WHERE marketplace=$1 AND created_at>NOW()-INTERVAL '14 days'
         GROUP BY DATE(created_at) ORDER BY day`,
         [normalizedMarketplace],
@@ -221,8 +222,10 @@ class DashboardRepository {
         COUNT(*)::int attempts,
         COUNT(*) FILTER(WHERE rr.target_achieved=TRUE)::int successes,
         ROUND(100.0*COUNT(*) FILTER(WHERE rr.target_achieved=TRUE)/NULLIF(COUNT(*),0),2) success_rate
-        FROM repricer_results rr JOIN repricer_actions ra ON ra.id=rr.action_id
-        WHERE ra.marketplace=$1 AND rr.checked_at>NOW()-INTERVAL '90 days'
+        FROM repricer_results rr
+        JOIN (SELECT id,strategy FROM repricer_actions WHERE marketplace=$1 ORDER BY id) ra
+          ON ra.id=rr.action_id
+        WHERE rr.checked_at>NOW()-INTERVAL '90 days'
         GROUP BY ra.strategy ORDER BY attempts DESC`,
         [normalizedMarketplace],
       ),
@@ -265,11 +268,26 @@ class DashboardRepository {
          WHERE key IN('global_dry_run','global_repricer_enabled','maintenance_mode')`,
       ),
     ];
+    // The rolling 24h slice is wholly contained in the 14d scan. Only the
+    // rolling widget counts AWAITING_RESULT. Reconciliation uses updated_at.
+    const totals = {
+      actions_24h: 0,
+      successful_actions_24h: 0,
+      failed_actions_24h: 0,
+    };
+    const daily = actions.rows.map(
+      ({ recent, recent_ok, recent_failed, ...day }) => {
+        totals.actions_24h += recent;
+        totals.successful_actions_24h += recent_ok;
+        totals.failed_actions_24h += recent_failed;
+        return day;
+      },
+    );
     return {
-      kpis: kpis.rows[0],
+      kpis: { ...kpis.rows[0], ...totals },
       charts: {
         categories: categories.rows,
-        actions: actions.rows,
+        actions: daily,
         buybox: buybox.rows,
         strategies: strategies.rows,
         learnedSteps: learnedSteps.rows,

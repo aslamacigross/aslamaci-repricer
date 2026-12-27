@@ -184,3 +184,94 @@ test(
     }
   },
 );
+
+test(
+  "dashboard shares a scan but keeps action, reconciliation and check times distinct",
+  pg,
+  async () => {
+    const db = await createDisposablePostgres();
+    try {
+      await migrate("up", db);
+      await db.query(`INSERT INTO repricer_actions(marketplace,barcode,old_price,proposed_price,action,strategy,status,idempotency_key,created_at,updated_at)
+    SELECT 'TRENDYOL','O',40,41,'FIYAT_ARTIR','Test',s,s,NOW()-interval '23 hours',NOW()
+    FROM unnest(ARRAY['SUCCESS','SENT','AWAITING_RESULT','DRY_RUN','SENDING','FAILED']) s;
+    INSERT INTO repricer_actions(marketplace,barcode,old_price,proposed_price,action,strategy,status,idempotency_key,created_at,updated_at)
+    VALUES ('TRENDYOL','O',33,40,'FIYAT_ARTIR','Test','SUCCESS','old',NOW()-interval '25 hours',NOW()),
+      ('TRENDYOL','O',33,40,'FIYAT_ARTIR','Test','RECONCILED_UNKNOWN','reconciled',NOW()-interval '120 days',NOW());
+    INSERT INTO repricer_results(action_id,barcode,target_achieved,checked_at)
+    SELECT id,barcode,TRUE,NOW() FROM repricer_actions WHERE idempotency_key='reconciled'`);
+      const repo = new DashboardRepository(db);
+      const { kpis, charts } = await repo.get();
+      assert.equal(kpis.actions_24h, 6);
+      assert.equal(kpis.successful_actions_24h, 4);
+      assert.equal(kpis.failed_actions_24h, 1);
+      assert.equal(kpis.reconciled_unknown_actions_24h, 1);
+      const totals = (field) =>
+        charts.actions.reduce((n, r) => n + r[field], 0);
+      assert.deepEqual(
+        [totals("count"), totals("successful"), totals("failed")],
+        [7, 4, 1],
+      );
+      assert.deepEqual(Object.keys(charts.actions[0]).sort(), [
+        "count",
+        "day",
+        "failed",
+        "successful",
+      ]);
+      assert.equal(charts.strategies[0].successes, 1);
+      const empty = await repo.get({ marketplace: "HEPSIBURADA" });
+      assert.equal(empty.kpis.actions_24h, 0);
+      assert.equal(empty.kpis.successful_actions_24h, 0);
+      assert.equal(empty.kpis.failed_actions_24h, 0);
+      assert.deepEqual(empty.charts.actions, []);
+    } finally {
+      await db.end();
+    }
+  },
+);
+
+test(
+  "dashboard returns one clean client on PostgreSQL statement timeout and can refresh again",
+  pg,
+  async () => {
+    const db = await createDisposablePostgres();
+    try {
+      await migrate("up", db);
+      let timeout = true,
+        releases = 0;
+      const repo = new DashboardRepository({
+        async connect() {
+          const client = await db.connect();
+          const start = (await client.query("SHOW statement_timeout")).rows;
+          return {
+            async query(sql, params) {
+              if (timeout && sql.includes("90 days")) {
+                await client.query("SET LOCAL statement_timeout='5ms'");
+                await client.query("SELECT pg_sleep(0.5)");
+              }
+              const res = await client.query(sql, params);
+              if (sql === "ROLLBACK")
+                assert.deepEqual(
+                  (await client.query("SHOW statement_timeout")).rows,
+                  start,
+                );
+              return res;
+            },
+            release(discard) {
+              releases++;
+              client.release(discard);
+              assert.equal(discard, false);
+            },
+          };
+        },
+      });
+      await assert.rejects(repo.get({ fresh: true }), { code: "57014" });
+      assert.equal(releases, 1);
+      timeout = false;
+      assert.equal((await repo.get()).kpis.actions_24h, 0);
+      assert.equal(releases, 2);
+    } finally {
+      await db.end();
+    }
+  },
+);
