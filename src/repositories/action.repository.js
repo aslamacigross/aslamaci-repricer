@@ -415,7 +415,11 @@ class ActionRepository {
     return requireWriteResult(result);
   }
 
-  async confirmApplied(id, { marketProduct, batchResponse, expectedBatchId }) {
+  async confirmApplied(
+    id,
+    { marketProduct, batchResponse, expectedBatchId },
+    onVerified,
+  ) {
     return this.withTransaction(async (client) => {
       const locked = (
         await client.query(
@@ -516,6 +520,7 @@ class ActionRepository {
         if (!original)
           throw new Error("Geri alınan aksiyon doğrulama sırasında değişti");
       }
+      await onVerified?.(client);
       return action;
     });
   }
@@ -564,6 +569,7 @@ class ActionRepository {
     error,
     batchResponse,
     expectedBatchId = null,
+    onRejected,
   ) {
     return this.withTransaction(async (client) => {
       const current = (
@@ -584,7 +590,7 @@ class ActionRepository {
         ...current.api_response,
         verification: { batch: batchResponse },
       };
-      return (
+      const failed = (
         await client.query(
           `UPDATE repricer_actions SET status='FAILED',batch_checked_at=NOW(),
          verification_error=$2,error=$2,api_response=$3::jsonb,updated_at=NOW()
@@ -592,6 +598,8 @@ class ActionRepository {
           [id, error, JSON.stringify(apiResponse)],
         )
       ).rows[0];
+      if (failed) await onRejected?.(client);
+      return failed;
     });
   }
 

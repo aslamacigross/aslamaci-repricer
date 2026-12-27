@@ -123,6 +123,64 @@ class ActionService {
       );
   }
 
+  // The scheduler can fail before the executor claims the action. Only the
+  // same unsent automatic decision can be failed, and only with its audit.
+  async failUnsentAutomation(queued, latest, error) {
+    if (!["PENDING", "APPROVED"].includes(latest.status)) return;
+    return this.withTransaction(async (client) => {
+      const { rows } = await client.query(
+        `SELECT id FROM repricer_actions
+         WHERE id=$1 AND marketplace=$2 AND barcode=$3
+           AND source IN ('AUTO','JOB') AND idempotency_key=$4
+           AND proposed_price=$5 AND status=$6
+           AND approved_by IS NOT DISTINCT FROM $7
+           AND sent_at IS NULL AND verified_at IS NULL AND batch_id IS NULL
+           AND api_response->'dispatchReceipt' IS NULL
+           AND api_response->'dispatch' IS NULL
+         FOR UPDATE`,
+        [
+          queued.id,
+          queued.marketplace,
+          queued.barcode,
+          queued.idempotency_key,
+          queued.proposed_price,
+          latest.status,
+          latest.approved_by,
+        ],
+      );
+      if (!rows.length) return;
+      const changed = await this.actions.updateStatus(
+        queued.id,
+        "FAILED",
+        {
+          actor: "system",
+          expectedStatus: latest.status,
+          error: error.message,
+        },
+        client,
+      );
+      if (!changed) return;
+      await this.audit.record(
+        {
+          action:
+            queued.marketplace === "HEPSIBURADA"
+              ? "HB_PRICE_ACTION_FAILED"
+              : "PRICE_ACTION_FAILED",
+          actor: "system",
+          entityType: "repricer_action",
+          entityId: String(queued.id),
+          before: { status: latest.status },
+          after: {
+            status: "FAILED",
+            code: error.code || "AUTO_REPRICER_ACTION_FAILED",
+          },
+        },
+        client,
+      );
+      return changed;
+    });
+  }
+
   async approve(id, actor) {
     const action = await this.actions.get(id);
     if (!action)
@@ -696,6 +754,7 @@ class ActionService {
         // rejection. Keep the already committed SENDING barrier for reconciliation.
         try {
           await this.actions.updateStatus(id, "SENDING", {
+            expectedStatus: "SENDING",
             actor,
             error: "External outcome UNKNOWN",
             apiResponse: {

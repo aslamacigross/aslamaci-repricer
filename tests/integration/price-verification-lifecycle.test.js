@@ -2482,3 +2482,238 @@ for (const marketplace of ["TRENDYOL", "HEPSIBURADA"]) {
     );
   }
 }
+
+// Run the real job wrappers, including stale approvals rejected before claim.
+for (const m of ["TRENDYOL", "HEPSIBURADA"]) {
+  const failName =
+    m === "TRENDYOL" ? "PRICE_ACTION_FAILED" : "HB_PRICE_ACTION_FAILED";
+  for (const stage of ["PENDING", "APPROVED", "audit down", "lost claim"]) {
+    test(m + ": atomic journal for automation error at " + stage, async () => {
+      const { createContainer } = require("../../src/container");
+      const {
+        AuditRepository,
+      } = require("../../src/repositories/audit.repository");
+      const journal = new AuditRepository(db);
+      await db.query("DELETE FROM audit_logs");
+      const [action] = (await generate(m)).items;
+      const start = stage === "PENDING" ? "PENDING" : "APPROVED";
+      if (start === "APPROVED") await approval.approve(action.id, "system");
+      const event = journal.record.bind(journal);
+      let attempts = 0;
+      journal.record = async (entry, client) => {
+        if (entry.action === failName) {
+          attempts++;
+          if (stage === "audit down")
+            throw new Error("injected failure audit outage");
+        }
+        return event(entry, client);
+      };
+      approval.audit = journal;
+      const callbacks = new Map();
+      createContainer({
+        db,
+        actions,
+        products,
+        repricer,
+        audit: journal,
+        actionService: approval,
+        trendyol: approval.trendyol,
+        hepsiburadaActionService: executors.HEPSIBURADA,
+        hepsiburada: executors.HEPSIBURADA.hepsiburada,
+        learning: learning.TRENDYOL,
+        hepsiburadaLearning: learning.HEPSIBURADA,
+        jobService: { register: (name, fn) => callbacks.set(name, fn) },
+      });
+      repricer.generate = async () => ({ items: [], created: 0, skipped: 0 });
+      await db.query(
+        "UPDATE products SET calculated_product_cost=calculated_product_cost+40 WHERE marketplace=$1",
+        [m],
+      );
+      const job = callbacks.get(
+        m === "TRENDYOL"
+          ? "run-auto-repricer"
+          : "run-auto-hepsiburada-repricer",
+      );
+      if (stage === "lost claim") {
+        const get = actions.get.bind(actions);
+        actions.get = async (...args) => {
+          const result = await get(...args);
+          if (result.status === "APPROVED")
+            await db.query(
+              "UPDATE repricer_actions SET status='SENDING' WHERE id=$1",
+              [action.id],
+            );
+          return result;
+        };
+      }
+      if (stage === "audit down")
+        await assert.rejects(job(), /injected failure audit outage/);
+      else assert.equal((await job()).failed, 1);
+      const expected =
+        stage === "audit down"
+          ? start
+          : stage === "lost claim"
+            ? "SENDING"
+            : "FAILED";
+      assert.equal((await actions.get(action.id)).status, expected);
+      const { rowCount } = await db.query(
+        "SELECT id FROM audit_logs WHERE entity_type='repricer_action' AND action=$1 AND entity_id=$2",
+        [failName, String(action.id)],
+      );
+      assert.equal(rowCount, expected === "FAILED" ? 1 : 0);
+      assert.equal(attempts, stage === "lost claim" ? 0 : 1);
+      assert.equal(posts[m], 0);
+    });
+  }
+  for (const kind of ["FAILED", "STALE"]) {
+    test(
+      m +
+        ": atomic journal skips preflight " +
+        kind +
+        " if another transaction already recorded the receipt",
+      async () => {
+        const [a] = (await generate(m)).items;
+        await approval.approve(a.id, "human");
+        const real = actions.updateStatus.bind(actions);
+        let interrupts = 0;
+        actions.updateStatus = async (id, status, ...args) => {
+          if (status === kind) {
+            interrupts++;
+            await actions.withTransaction((client) =>
+              actions.recordSubmission(
+                id,
+                m,
+                "earlier-acceptance",
+                "other",
+                { dispatchReceipt: { outcome: "ACCEPTED" } },
+                client,
+              ),
+            );
+          }
+          return real(id, status, ...args);
+        };
+        if (kind === "FAILED") provider[m].missing = true;
+        else provider[m].price = 999;
+        await assert.rejects(executors[m].apply(a.id, "human"), {
+          code:
+            kind === "FAILED"
+              ? "MARKET_PRODUCT_NOT_FOUND"
+              : "MARKET_PRICE_MISMATCH",
+        });
+        assert.equal(interrupts, 1);
+        const row = await actions.get(a.id);
+        assert.equal(row.status, "AWAITING_RESULT");
+        assert.equal(row.batch_id, "earlier-acceptance");
+        assert.equal(
+          events.filter((e) => e.action === failName.replace("FAILED", kind))
+            .length,
+          0,
+        );
+        assert.equal(posts[m], 0);
+      },
+    );
+  }
+  for (const result of ["SUCCESS", "FAILED"]) {
+    test(
+      m +
+        ": atomic journal retains the receipt on verification " +
+        result +
+        " audit outage",
+      async () => {
+        const a = await submitted(m, 2);
+        provider[m].status = result;
+        provider[m].price = Number(a.proposed_price);
+        const record = learning[m].audit.record;
+        const eventName =
+          result === "SUCCESS"
+            ? "PRICE_ACTION_VERIFIED"
+            : "PRICE_ACTION_VERIFICATION_FAILED";
+        learning[m].audit.record = async () => {
+          throw new Error("verification audit unavailable");
+        };
+        const failed = await learning[m].verifyPendingActions(a.id);
+        assert.equal(failed.errors, 1);
+        const state = await actions.get(a.id);
+        assert.equal(state.status, "AWAITING_RESULT");
+        assert.equal(state.batch_id, a.batch_id);
+        assert.deepEqual(
+          state.api_response.dispatchReceipt,
+          a.api_response.dispatchReceipt,
+        );
+        assert.equal(state.verified_at, null);
+        assert.equal(
+          Number((await products.get(a.barcode, m)).my_price),
+          Number(a.old_price),
+        );
+        learning[m].audit.record = record;
+        await learning[m].verifyPendingActions(a.id);
+        assert.equal((await actions.get(a.id)).status, result);
+        assert.equal(events.filter((e) => e.action === eventName).length, 1);
+        assert.equal(posts[m], 1);
+      },
+    );
+  }
+  test(
+    m + ": atomic journal writes only one verification when readers overlap",
+    async () => {
+      const a = await submitted(m, 2);
+      provider[m].status = "SUCCESS";
+      provider[m].price = Number(a.proposed_price);
+      const pending = actions.pendingVerifications.bind(actions);
+      actions.pendingVerifications = async () => [a];
+      try {
+        await learning[m].verifyPendingActions(a.id);
+        await learning[m].verifyPendingActions(a.id);
+      } finally {
+        actions.pendingVerifications = pending;
+      }
+      assert.equal((await actions.get(a.id)).status, "SUCCESS");
+      assert.equal(
+        events.filter((e) => e.action === "PRICE_ACTION_VERIFIED").length,
+        1,
+      );
+      assert.equal(posts[m], 1);
+    },
+  );
+}
+
+for (const m of ["TRENDYOL", "HEPSIBURADA"]) {
+  test(
+    m + ": a racing receipt survives late provider error bookkeeping",
+    async () => {
+      const [a] = (await generate(m)).items;
+      await approval.approve(a.id, "human");
+      provider[m].postError = true;
+      provider[m].beforeResponse = () =>
+        actions.withTransaction((client) =>
+          actions.recordSubmission(
+            a.id,
+            m,
+            "already-received",
+            "response",
+            { dispatchReceipt: { outcome: "ACCEPTED" } },
+            client,
+          ),
+        );
+      await assert.rejects(executors[m].apply(a.id, "worker"), {
+        code:
+          m === "TRENDYOL"
+            ? "TY_SUBMISSION_OUTCOME_UNKNOWN"
+            : "HB_SUBMISSION_OUTCOME_UNKNOWN",
+      });
+      const saved = await actions.get(a.id);
+      assert.equal(saved.status, "AWAITING_RESULT");
+      assert.equal(saved.api_response.dispatchReceipt.outcome, "ACCEPTED");
+      assert.equal(saved.batch_id, "already-received");
+      assert.equal(
+        events.some((e) => e.action === "HB_PRICE_SUBMISSION_UNKNOWN"),
+        false,
+      );
+      assert.equal(posts[m], 1);
+      await assert.rejects(executors[m].apply(a.id, "worker"), {
+        code: "DUPLICATE_APPLY",
+      });
+      assert.equal(posts[m], 1);
+    },
+  );
+}

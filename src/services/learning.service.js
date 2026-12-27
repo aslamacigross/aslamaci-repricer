@@ -29,21 +29,28 @@ class LearningService {
       try {
         const result = await this.sync.verifyPriceAction(action);
         if (result.status === "VERIFIED") {
-          await this.actions.confirmApplied(action.id, {
-            ...result,
-            expectedBatchId: action.batch_id,
-          });
-          await this.audit?.record?.({
-            actor: "system",
-            action: "PRICE_ACTION_VERIFIED",
-            entityType: "repricer_action",
-            entityId: String(action.id),
-            after: {
-              barcode: action.barcode,
-              batchId: action.batch_id,
-              appliedPrice: result.observedPrice,
+          await this.actions.confirmApplied(
+            action.id,
+            {
+              ...result,
+              expectedBatchId: action.batch_id,
             },
-          });
+            (client) =>
+              this.audit?.record?.(
+                {
+                  actor: "system",
+                  action: "PRICE_ACTION_VERIFIED",
+                  entityType: "repricer_action",
+                  entityId: String(action.id),
+                  after: {
+                    barcode: action.barcode,
+                    batchId: action.batch_id,
+                    appliedPrice: result.observedPrice,
+                  },
+                },
+                client,
+              ),
+          );
           summary.verified++;
           continue;
         }
@@ -53,19 +60,23 @@ class LearningService {
             result.error || "Provider fiyat işlemini kesin olarak reddetti",
             result.batchResponse,
             action.batch_id,
+            (client) =>
+              this.audit?.record?.(
+                {
+                  actor: "system",
+                  action: "PRICE_ACTION_VERIFICATION_FAILED",
+                  entityType: "repricer_action",
+                  entityId: String(action.id),
+                  after: {
+                    barcode: action.barcode,
+                    batchId: action.batch_id,
+                    reason: result.error || "PROVIDER_REJECTED",
+                  },
+                },
+                client,
+              ),
           );
           if (!failed) continue;
-          await this.audit?.record?.({
-            actor: "system",
-            action: "PRICE_ACTION_VERIFICATION_FAILED",
-            entityType: "repricer_action",
-            entityId: String(action.id),
-            after: {
-              barcode: action.barcode,
-              batchId: action.batch_id,
-              reason: result.error || "PROVIDER_REJECTED",
-            },
-          });
           summary.failed++;
         } else {
           await this.recordPending(action, result);

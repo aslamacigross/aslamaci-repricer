@@ -467,11 +467,7 @@ function createContainer(overrides = {}) {
         itemErrors.push(safeItemError(action, error));
         const latest = await actions.get(action.id);
         if (latest && ["PENDING", "APPROVED"].includes(latest.status)) {
-          await actions.updateStatus(action.id, "FAILED", {
-            actor: "system",
-            error: error.message,
-            expectedStatus: latest.status,
-          });
+          await actionService.failUnsentAutomation(action, latest, error);
         }
       }
     }

@@ -871,10 +871,11 @@ class HepsiburadaActionService {
         }
         try {
           await this.withTransaction(async (client) => {
-            await this.actions.updateStatus(
+            const changed = await this.actions.updateStatus(
               id,
               "SENDING",
               {
+                expectedStatus: "SENDING",
                 actor,
                 error: "External outcome UNKNOWN",
                 apiResponse: {
@@ -890,6 +891,7 @@ class HepsiburadaActionService {
               },
               client,
             );
+            if (!changed) return;
             await this.audit.record(
               {
                 actor,
@@ -922,12 +924,13 @@ class HepsiburadaActionService {
         "PRICE_EVIDENCE_CHANGED",
       ].includes(error.code);
       await this.withTransaction(async (client) => {
-        await this.actions.updateStatus(
+        const changed = await this.actions.updateStatus(
           id,
           stale ? "STALE" : "FAILED",
           { actor, error: error.message, expectedStatus: "SENDING" },
           client,
         );
+        if (!changed) return;
         await this.audit.record(
           {
             actor,
