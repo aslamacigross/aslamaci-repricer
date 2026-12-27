@@ -1,4 +1,8 @@
-const { inspectTarget, gapFloor } = require("./candidate-economics");
+const {
+  inspectTarget,
+  gapFloor,
+  safeLowerBand,
+} = require("./candidate-economics");
 const { shippingAt } = require("./shipping-policy");
 const { parseNumber, roundMoney, parseBoolean } = require("../utils/numbers");
 const { calculateNetProfit, calculateNetMargin } = require("./pricing");
@@ -338,10 +342,26 @@ function safetyCheck(context) {
     parseNumber(product.min_price),
     parseNumber(settings.minimum_price),
   );
-  const gap = gapFloor(product, settings, scalarMinimum);
+  const economic = inspectTarget(product, settings, proposed);
+  const locked = context.lockedAction;
+  const entered = locked
+    ? ["MANUAL", "MANUAL_EDIT"].includes(locked.source) &&
+      !locked.reverts_action_id &&
+      !locked.safety_checks?.independent &&
+      !locked.safety_checks?.ownFloor
+    : context.manualPriceEntry === true;
+  const manualDiscount =
+    manual &&
+    !automaticRecovery &&
+    entered &&
+    safeLowerBand(product, proposed, economic);
+  // The upward recovery bound belongs to automation. A human target still
+  // needs its own shipping, profit, scalar price floor and all other checks.
+  const gap = manualDiscount
+    ? null
+    : gapFloor(product, settings, scalarMinimum);
   const minimum = gap || scalarMinimum;
   const recovery = current < minimum && proposed > current;
-  const economic = inspectTarget(product, settings, proposed);
   if (economic) {
     if (gap === 0 || (gap !== null && proposed < current))
       failures.push("NO_SAFE_PRICE");
@@ -377,7 +397,6 @@ function safetyCheck(context) {
   if (proposed < minimum && !recovery) failures.push("BELOW_MIN_PRICE");
   // Only a decision made for this floor may rely on a partial recovery step.
   // Never reinterpret an already approved increase against a revised minimum.
-  const locked = context.lockedAction;
   if (
     locked &&
     (recovery || locked.action === "MIN_FIYATA_TOPARLA") &&
@@ -443,7 +462,11 @@ function safetyCheck(context) {
     proposed > current &&
     targetRank === rank &&
     delta >= 1;
-  if (proposal.blockerCode) failures.push(proposal.blockerCode);
+  if (
+    proposal.blockerCode &&
+    !(manualDiscount && proposal.blockerCode === "NO_SAFE_PRICE")
+  )
+    failures.push(proposal.blockerCode);
   if (
     hasRealChange &&
     !recovery &&
@@ -452,7 +475,11 @@ function safetyCheck(context) {
     delta < parseNumber(global.minChangeTl, 5)
   )
     failures.push("CHANGE_TOO_SMALL");
-  if (parseNumber(product.calculated_net_profit) < 0 && proposed < current)
+  if (
+    !manualDiscount &&
+    parseNumber(product.calculated_net_profit) < 0 &&
+    proposed < current
+  )
     failures.push("LOSS_MAKING_DECREASE");
   if (parseNumber(proposal.expectedProfit) < 0 && !recovery)
     failures.push("EXPECTED_LOSS");

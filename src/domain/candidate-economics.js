@@ -124,4 +124,20 @@ function gapFloor(p, s, minimum) {
   });
   return floor > +p.my_price ? floor : 0;
 }
-module.exports = { tariffSQL, inspectTarget, gapFloor, targetInputs: inputs };
+// An explicit edit can leave a shipping discontinuity in the cheaper
+// direction. Never infer permission from an item's management mode.
+function safeLowerBand(p, price, evidence) {
+  return (
+    p.marketplace === "TRENDYOL" &&
+    +price < +p.my_price &&
+    evidence?.failures.length === 0 &&
+    evidence.shipping < shippingAt(p, p.my_price)
+  );
+}
+module.exports = {
+  tariffSQL,
+  inspectTarget,
+  gapFloor,
+  safeLowerBand,
+  targetInputs: inputs,
+};

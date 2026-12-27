@@ -553,6 +553,8 @@ class RepricerService {
       global,
       proposal,
       manual: true,
+      // Only the authenticated price-entry route omits both reversal fields.
+      manualPriceEntry: !options.source && !options.revertsActionId,
       today: {
         actionCount: today.action_count,
         dayStartPrice: today.day_start_price,

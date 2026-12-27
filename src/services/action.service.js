@@ -1,4 +1,8 @@
-const { inspectTarget } = require("../domain/candidate-economics");
+const {
+  inspectTarget,
+  gapFloor,
+  safeLowerBand,
+} = require("../domain/candidate-economics");
 const { shippingAt } = require("../domain/shipping-policy");
 const {
   staleUnsentOwnPrice,
@@ -338,10 +342,30 @@ class ActionService {
         proposedPrice,
         true,
       );
-      const minimumPrice = Math.max(
+      let editedBound = null;
+      let minimumPrice = Math.max(
         Number(action.min_price || 0),
         Number(product.min_price || 0),
       );
+      // A PENDING upward repair stores the upper-band bound as min_price.
+      // Only replace that derived bound on an explicit edit. A configured
+      // floor and the original economic snapshot remain binding.
+      if (
+        proposedPrice < minimumPrice &&
+        action.action === "MIN_FIYATA_TOPARLA" &&
+        !action.reverts_action_id &&
+        !action.safety_checks?.independent &&
+        !action.safety_checks?.ownFloor &&
+        safeLowerBand(product, proposedPrice, evidence)
+      ) {
+        const policy = product.settings || {};
+        const scalar = Math.max(+product.min_price, +policy.minimum_price || 0);
+        if (minimumPrice === gapFloor(product, policy, scalar)) {
+          await this.assertApprovalEconomy(action, client);
+          minimumPrice = scalar;
+          editedBound = scalar;
+        }
+      }
       if (proposedPrice < minimumPrice)
         throw new AppError(
           "Düzenlenen fiyat minimum fiyatın altında olamaz",
@@ -376,7 +400,7 @@ class ActionService {
       const updated = (
         await client.query(
           `UPDATE repricer_actions SET proposed_price=$2,action=$3,
-           expected_profit=$4,expected_margin=$5,reason=$6,source='MANUAL_EDIT',
+           expected_profit=$4,expected_margin=$5,reason=$6,source='MANUAL_EDIT',min_price=COALESCE($9,min_price),
            status='APPROVED',approved_by=$7,approved_at=NOW(),
            expires_at=NOW()+INTERVAL '30 minutes',
            safety_checks=COALESCE(safety_checks,'{}'::jsonb)||$8::jsonb,
@@ -396,6 +420,7 @@ class ActionService {
               previousProposedPrice: Number(action.proposed_price),
               editedBy: actor,
             }),
+            editedBound,
           ],
         )
       ).rows[0];

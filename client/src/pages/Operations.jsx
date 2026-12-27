@@ -985,6 +985,10 @@ function Actions({ notify, marketplace }) {
     [confirm, setConfirm] = useState(null),
     [selected, setSelected] = useState([]),
     [editing, setEditing] = useState(null);
+  const editingRecovery =
+    marketplace === "TRENDYOL" &&
+    editing?.action === "MIN_FIYATA_TOPARLA" &&
+    !editing.reverts_action_id;
   async function load() {
     const query = new URLSearchParams({ page, limit: 50, marketplace });
     if (status) query.set("status", status);
@@ -1218,14 +1222,22 @@ function Actions({ notify, marketplace }) {
               <Field label="Barkod">
                 <input value={editing.barcode} disabled />
               </Field>
-              <Field label="Minimum fiyat">
+              <Field
+                label={editingRecovery ? "İlk kararın tabanı" : "Minimum fiyat"}
+              >
                 <input value={money(editing.min_price)} disabled />
+                {editingRecovery && (
+                  <small>
+                    Yeni fiyat, kendi kargo tarifesi ve katkı hedefiyle kontrol
+                    edilir.
+                  </small>
+                )}
               </Field>
               <Field label="Yeni fiyat">
                 <input
                   type="number"
                   step="0.01"
-                  min={editing.min_price}
+                  min={editingRecovery ? 0.01 : editing.min_price}
                   value={editing.proposed_price}
                   onChange={(event) =>
                     setEditing({

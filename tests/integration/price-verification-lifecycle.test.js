@@ -2717,3 +2717,354 @@ for (const m of ["TRENDYOL", "HEPSIBURADA"]) {
     },
   );
 }
+
+// D1. Only the two authenticated human price entry paths may leave the
+// shipping gap downwards. These use the real repositories and a mock seller.
+async function bandCase({
+  current = 360,
+  cost = 120,
+  desi = 3,
+  target = 50,
+  mode = "AUTOMATIC",
+} = {}) {
+  const {
+    calculateMinimumPrice,
+    calculateNetProfit,
+  } = require("../../src/domain/pricing");
+  const { priceShipping } = require("../../src/domain/shipping-policy");
+  const x = {
+    marketplace: "TRENDYOL",
+    carrier: "TEX",
+    desi,
+    productCost: cost,
+    commissionRate: 17,
+    shippingCost: 120.24,
+    packagingCost: 15,
+    serviceFee: 10,
+    targetProfit: target,
+  };
+  const minimum = calculateMinimumPrice(x);
+  const ship = priceShipping({ ...x, salePrice: current });
+  const profit = calculateNetProfit({
+    ...x,
+    shippingCost: ship,
+    salePrice: current,
+  });
+  const auto = mode === "AUTOMATIC";
+  await db.query(
+    `UPDATE system_settings SET value='"TEX"' WHERE key='default_carrier'`,
+  );
+  await db.query(
+    `UPDATE shipping_costs SET carrier='TEX',desi_kg=$1,cost_inc_vat=120.24 WHERE marketplace='TRENDYOL'`,
+    [desi],
+  );
+  await db.query(
+    `UPDATE products SET my_price=$1,list_price=$1,min_price=$2,buybox_price=$1::numeric-2,second_price=$1,calculated_product_cost=$3,desi=$4,packaging_cost=15,service_fee=10,target_profit=$5,calculated_shipping_cost=$6,calculated_net_profit=$7,auto_update=$8 WHERE marketplace='TRENDYOL'`,
+    [current, minimum, cost, desi, target, ship, profit, auto],
+  );
+  await db.query(
+    `UPDATE product_settings SET mode=$1,auto_update=$2,minimum_profit_tl=$3 WHERE marketplace='TRENDYOL'`,
+    [mode, auto, target],
+  );
+  provider.TRENDYOL.price = current;
+  return { minimum, profit };
+}
+const enterManual = (price, options = {}) =>
+  repricer.manualAction("VERIFY", price, "operator", {
+    marketplace: "TRENDYOL",
+    ...options,
+  });
+const manualDeny = async (price, code, options) =>
+  assert.rejects(
+    enterManual(price, options),
+    (e) => e.code === "SAFETY_BLOCKED" && e.message.includes(code),
+  );
+
+for (const mode of ["AUTOMATIC", "MANUAL"])
+  test(
+    "D1 explicit 360 to 349.99, target shipping, approval, receipt and verification in " +
+      mode,
+    async (t) => {
+      const x = await bandCase({ mode });
+      t.after(() =>
+        db.query(`
+        DELETE FROM product_cost_mappings WHERE cost_item_code='D1-ANON';
+        DELETE FROM cost_items WHERE item_code='D1-ANON';
+        DELETE FROM packaging_rules WHERE profile_name='D1Box'`),
+      );
+      const {
+        CostEngineService,
+      } = require("../../src/services/cost-engine.service");
+      actions.costEngine = new CostEngineService(db);
+      await db.query(`
+        DELETE FROM packaging_rules WHERE profile_name='D1Box';
+        INSERT INTO packaging_rules(marketplace,min_desi,max_desi,packaging_cost,profile_name,rule_scope,priority,active)
+          VALUES('TRENDYOL',0,10,15,'D1Box','DESI',0,TRUE);
+        INSERT INTO cost_items(item_code,item_name,unit_cost,unit_desi)
+          VALUES('D1-ANON','Fixture',60,1.5) ON CONFLICT DO NOTHING;
+        INSERT INTO product_cost_mappings(marketplace,barcode,cost_item_code,quantity)
+          VALUES('TRENDYOL','VERIFY','D1-ANON',2)`);
+      await actions.costEngine.recalculate("VERIFY", db, "TRENDYOL");
+      assert.deepEqual(x, { minimum: 348.78, profit: 33.56 });
+      const a = await enterManual(349.99);
+      assert.equal(a.source, "MANUAL");
+      assert.equal(a.status, "PENDING");
+      assert.equal(+a.expected_profit, 51);
+      assert.equal(a.safety_checks.targetShipping, 94.49);
+      assert.equal(a.safety_checks.recovery, false);
+      assert.equal((await enterManual(349.99)).id, a.id);
+      await assert.rejects(approval.apply(a.id, "operator"), {
+        code: "ACTION_NOT_APPROVED",
+      });
+      if (mode === "MANUAL") await approval.approveMany([a.id], "human");
+      else await approval.approve(a.id, "human");
+      await approval.apply(a.id, "worker");
+      assert.equal((await actions.get(a.id)).status, "AWAITING_RESULT");
+      provider.TRENDYOL.price = 349.99;
+      provider.TRENDYOL.status = "SUCCESS";
+      await learning.TRENDYOL.verifyPendingActions(a.id);
+      const done = await actions.get(a.id);
+      assert.ok(done.batch_id && done.verified_at);
+      const refreshed = await products.get("VERIFY", "TRENDYOL");
+      assert.equal(+refreshed.my_price, 349.99);
+      assert.equal(+refreshed.calculated_shipping_cost, 94.49);
+      assert.equal(+refreshed.calculated_net_profit, 51);
+      assert.equal(+refreshed.min_price, 348.78);
+      assert.equal(done.status, "SUCCESS");
+      await assert.rejects(approval.apply(a.id, "operator"), {
+        code: "DUPLICATE_APPLY",
+      });
+      assert.equal(posts.TRENDYOL, 1);
+      assert.equal(posts.HEPSIBURADA, 0);
+    },
+  );
+test("D1 350 and 348.77 remain unsafe, automatic strategy keeps the upper recovery even under operator approval", async () => {
+  await bandCase();
+  await manualDeny(350, "MIN_PROFIT_TL_VIOLATION");
+  await manualDeny(348.77, "BELOW_MIN_PRICE");
+  const [a] = (await generate("TRENDYOL")).items;
+  assert.equal(a.action, "MIN_FIYATA_TOPARLA");
+  assert.equal(+a.proposed_price, 379.81);
+  await approval.approveMany([a.id], "operator");
+  assert.equal((await actions.get(a.id)).source, "AUTO");
+  assert.equal(posts.TRENDYOL, 0);
+});
+test("D1 edited AUTO recovery must use the new express target, not a stale upward bound", async () => {
+  await bandCase();
+  const [a] = (await generate("TRENDYOL")).items;
+  assert.equal(+a.min_price, 379.81);
+  await db.query(
+    "UPDATE product_settings SET minimum_price=350 WHERE marketplace='TRENDYOL'",
+  );
+  await assert.rejects(
+    approval.editAndApprove(a.id, { proposedPrice: 349.99 }, "human"),
+    { code: "STALE_PREVIEW" },
+  );
+  await db.query(
+    "UPDATE product_settings SET minimum_price=NULL WHERE marketplace='TRENDYOL'",
+  );
+  await assert.rejects(
+    approval.editAndApprove(
+      a.id,
+      { proposedPrice: 350, source: "MANUAL" },
+      "human",
+    ),
+    { code: "STALE_PREVIEW" },
+  );
+  const b = await approval.editAndApprove(
+    a.id,
+    { proposedPrice: 349.99, source: "AUTO" },
+    "human",
+  );
+  assert.equal(b.source, "MANUAL_EDIT");
+  assert.equal(+b.min_price, 348.78);
+  assert.equal(+b.expected_profit, 51);
+  assert.equal(b.safety_checks.targetShipping, 94.49);
+  assert.equal(b.safety_checks.previousProposedPrice, 379.81);
+  await approval.apply(a.id, "worker");
+  assert.equal(posts.TRENDYOL, 1);
+});
+test("D1 199.99 versus 200 uses its own fee and preserves special target and per-action rules", async () => {
+  await bandCase({ current: 205, cost: 35, target: 17.5 });
+  await manualDeny(200, "MIN_PROFIT_TL_VIOLATION");
+  const a = await enterManual(199.99);
+  assert.equal(a.safety_checks.targetShipping, 88);
+  assert.equal(+a.expected_profit, 17.99);
+  await db.query(
+    "UPDATE product_settings SET minimum_profit_tl=18 WHERE marketplace='TRENDYOL'",
+  );
+  await manualDeny(199.99, "MIN_PROFIT_TL_VIOLATION");
+  await db.query(
+    "UPDATE product_settings SET minimum_profit_tl=17.5,max_single_change_pct=1 WHERE marketplace='TRENDYOL'",
+  );
+  await manualDeny(199.99, "SINGLE_CHANGE_LIMIT");
+});
+test("D1 10 inclusive, 11 excluded and missing tariff not guessed", async () => {
+  await bandCase({ desi: 10 });
+  assert.equal((await enterManual(349.99)).safety_checks.targetShipping, 94.49);
+  await bandCase({ desi: 11 });
+  await manualDeny(349.99, "BELOW_MIN_PRICE");
+  await db.query("DELETE FROM shipping_costs WHERE marketplace='TRENDYOL'");
+  await manualDeny(349.99, "COST_INCOMPLETE");
+});
+test("D1 direction alone cannot block an explicitly entered profitable target from a current loss or capped upward recovery", async () => {
+  await bandCase({ current: 355, cost: 156, target: 10 });
+  await db.query(
+    "UPDATE product_settings SET maximum_price=350 WHERE marketplace='TRENDYOL'",
+  );
+  const a = await enterManual(349.99);
+  assert.ok(+a.net_profit_before < 0);
+  assert.ok(+a.expected_profit >= 10);
+  await approval.approve(a.id, "human");
+  await approval.apply(a.id, "worker");
+  assert.equal(posts.TRENDYOL, 1);
+});
+test("D1 unchanged band and HB explicit inputs keep ordinary limits and fees", async () => {
+  await bandCase({ current: 399 });
+  const a = await enterManual(385);
+  assert.equal(a.safety_checks.targetShipping, 120.24);
+  await manualDeny(397, "CHANGE_TOO_SMALL");
+  await db.query(
+    `UPDATE system_settings SET value='"VERIFY-CARRIER"' WHERE key='default_carrier'`,
+  );
+  await db.query(
+    `UPDATE shipping_costs SET carrier='VERIFY-CARRIER' WHERE marketplace='TRENDYOL'`,
+  );
+  const b = await enterManual(930, { marketplace: "HEPSIBURADA" });
+  assert.equal(b.safety_checks.targetShipping, 141.96);
+  await manualDeny(740, "BELOW_MIN_PRICE", { marketplace: "HEPSIBURADA" });
+  await assert.rejects(approval.approveMany([a.id, b.id], "human"), {
+    code: "STALE_PREVIEW",
+  });
+  assert.equal((await actions.get(b.id)).status, "PENDING");
+  await approval.approve(b.id, "human");
+  await executors.HEPSIBURADA.apply(b.id, "worker");
+  assert.equal(posts.HEPSIBURADA, 1);
+  assert.equal(posts.TRENDYOL, 0);
+});
+test("D1 recovery and rollback never inherit the human exception", async () => {
+  await bandCase();
+  await manualDeny(349.99, "NO_SAFE_PRICE", {
+    source: "ROLLBACK",
+    revertsActionId: 22,
+  });
+  const a = await enterManual(349.99);
+  await approval.approve(a.id, "operator");
+  await db.query("UPDATE repricer_actions SET source='WEB' WHERE id=$1", [
+    a.id,
+  ]);
+  await assert.rejects(
+    approval.apply(a.id, "operator"),
+    (e) => e.code === "SAFETY_BLOCKED" && e.message.includes("NO_SAFE_PRICE"),
+  );
+  assert.equal(posts.TRENDYOL, 0);
+});
+test("D1 rejects incomplete costs, changed snapshot before approval or after approval, even when still profitable", async () => {
+  await bandCase();
+  await db.query(
+    "UPDATE products SET data_complete=false WHERE marketplace='TRENDYOL'",
+  );
+  await manualDeny(349.99, "COST_INCOMPLETE");
+  await db.query(
+    "UPDATE products SET data_complete=true,calculated_product_cost=0 WHERE marketplace='TRENDYOL'",
+  );
+  await manualDeny(349.99, "COST_INCOMPLETE");
+  await bandCase();
+  const a = await enterManual(349.99);
+  await db.query(
+    "UPDATE products SET calculated_product_cost=120.5 WHERE marketplace='TRENDYOL'",
+  );
+  await assert.rejects(approval.approve(a.id, "human"), {
+    code: "STALE_PREVIEW",
+  });
+  await assert.rejects(approval.approveMany([a.id], "human"), {
+    code: "STALE_PREVIEW",
+  });
+  await bandCase();
+  await approval.approve(a.id, "human");
+  await db.query(
+    "UPDATE products SET calculated_product_cost=119 WHERE marketplace='TRENDYOL'",
+  );
+  await assert.rejects(
+    approval.apply(a.id, "worker"),
+    (e) => e.code === "STALE_PREVIEW" || e.message.includes("STALE_PREVIEW"),
+  );
+  assert.equal(posts.TRENDYOL, 0);
+});
+for (const guard of ["gate", "own", "tariff", "active"])
+  test("D1 final check protects " + guard, async () => {
+    await bandCase();
+    const a = await enterManual(349.99);
+    await approval.approve(a.id, "human");
+    if (guard === "active")
+      await actions.create({
+        ...a,
+        status: "SENDING",
+        idempotency_key: "active-risk",
+      });
+    if (guard === "gate") await gate.setClosed(true);
+    if (guard === "own") provider.TRENDYOL.price = 345;
+    if (guard === "tariff")
+      provider.TRENDYOL.onRead = () =>
+        db.query(
+          "UPDATE shipping_costs SET cost_inc_vat=119 WHERE marketplace='TRENDYOL'",
+        );
+    try {
+      await assert.rejects(approval.apply(a.id, "worker"), {
+        code: {
+          active: "OPEN_ACTION_EXISTS",
+          gate: "PRICE_DISPATCH_PAUSED",
+          own: "MARKET_PRICE_MISMATCH",
+          tariff: "PRICE_EVIDENCE_CHANGED",
+        }[guard],
+      });
+      assert.equal(posts.TRENDYOL, 0);
+    } finally {
+      if (guard === "gate") await gate.setClosed(false);
+    }
+  });
+
+test("D1 safe manual proposal cannot replace automatic authority through an unrelated setting, actor or recovery", async () => {
+  await bandCase();
+  const product = await products.get("VERIFY", "TRENDYOL");
+  const { inspectTarget } = require("../../src/domain/candidate-economics");
+  const { safetyCheck } = require("../../src/domain/repricer");
+  const proposed = 349.99;
+  const info = inspectTarget(product, product.settings, proposed);
+  const request = {
+    product,
+    settings: product.settings,
+    global: await repricer.globalSettings(),
+    proposal: {
+      action: "FIYAT_DUSUR",
+      proposedPrice: proposed,
+      expectedProfit: info.profit,
+    },
+    manual: true,
+  };
+  const lockedAction = {
+    source: "MANUAL_EDIT",
+    safety_checks: { economicFingerprint: info.fingerprint },
+  };
+  assert.equal(safetyCheck({ ...request, lockedAction }).safe, true);
+  for (const change of [
+    { settings: { ...product.settings, mode: "MANUAL" } },
+    { manual: false, manualPriceEntry: true },
+    { manualPriceEntry: true, automaticRecovery: true },
+    {
+      lockedAction: { ...lockedAction, source: "WEB" },
+      manualPriceEntry: true,
+    },
+    { lockedAction: { ...lockedAction, source: "JOB" } },
+    { lockedAction: { ...lockedAction, reverts_action_id: 1 } },
+    ...["ownFloor", "independent"].map((k) => ({
+      lockedAction: {
+        ...lockedAction,
+        safety_checks: { ...lockedAction.safety_checks, [k]: {} },
+      },
+    })),
+  ])
+    assert.ok(
+      safetyCheck({ ...request, ...change }).failures.includes("NO_SAFE_PRICE"),
+    );
+});
