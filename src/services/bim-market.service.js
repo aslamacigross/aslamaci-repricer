@@ -4,7 +4,7 @@ const {
 } = require("../domain/shipping-exclusions");
 
 const BIM_API_URL = "https://tr.fd-api.com/api/v5/graphql";
-const BIM_VENDOR_ID = "fu9o";
+const BIM_VENDOR_ID = "lbps";
 const BIM_GLOBAL_ENTITY_ID = "YS_TR";
 const BIM_LOCALE = "tr_TR";
 const BIM_CATEGORY_DEFINITIONS = Object.freeze([
@@ -287,6 +287,7 @@ class BimMarketService {
           .join("; ")}`,
       );
     const rowsBySource = new Map();
+    const conflicts = new Set();
     let productsScanned = 0;
     let duplicates = 0;
     let unavailable = 0;
@@ -301,11 +302,26 @@ class BimMarketService {
             vendorId: this.vendorId,
           });
           if (!row) continue;
-          if (rowsBySource.has(row.source_key)) duplicates++;
+          const previous = rowsBySource.get(row.source_key);
+          if (previous) {
+            duplicates++;
+            if (
+              previous.raw_data.attributes.sku !==
+                row.raw_data.attributes.sku ||
+              previous.product_name !== row.product_name ||
+              previous.availability !== row.availability ||
+              previous.raw_data.original_price !==
+                row.raw_data.original_price ||
+              previous.current_price !== row.current_price
+            )
+              conflicts.add(row.source_key);
+          }
           if (row.availability === "UNAVAILABLE") unavailable++;
           rowsBySource.set(row.source_key, row);
         }
-    const rows = [...rowsBySource.values()];
+    const rows = [...rowsBySource.values()].filter(
+      (row) => !conflicts.has(row.source_key),
+    );
     if (!rows.length) throw new Error("BİM canlı katalog boş döndü");
     return {
       rows,
@@ -328,6 +344,7 @@ class BimMarketService {
         productsScanned,
         targetProducts: rows.length,
         duplicates,
+        conflicts: conflicts.size,
         unavailable,
       },
     };

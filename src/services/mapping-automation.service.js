@@ -1488,9 +1488,13 @@ class MappingAutomationService {
         "SUPPLIER_LIVE_SOURCE_UNAVAILABLE",
       );
     const live = await sourceService.livePriceRows();
-    const imported = await this.importSupplierItems(normalizedCode, live.rows, {
-      replaceAvailability: Boolean(live.fullSnapshot),
-    });
+    const imported = await this.importSupplierItems(
+      normalizedCode,
+      live.rows,
+      normalizedCode === "BIM"
+        ? { mappedBim: true, replaceAvailability: false }
+        : { replaceAvailability: Boolean(live.fullSnapshot) },
+    );
     return {
       ...imported,
       metadata: {

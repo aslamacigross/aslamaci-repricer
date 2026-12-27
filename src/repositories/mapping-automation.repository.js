@@ -185,12 +185,33 @@ class MappingAutomationRepository {
   async importSupplierItems(
     supplierCode,
     rows,
-    { replaceAvailability = false } = {},
+    { replaceAvailability = false, mappedBim = false } = {},
   ) {
     return this.withTransaction(async (client) => {
       let created = 0;
       let changed = 0;
       let costCodesUpdated = 0;
+      const scoped = supplierCode === "BIM" && mappedBim;
+      if (scoped) {
+        const { mappedBimRows } = require("../domain/bim-offer");
+        const { rows: existing } = await client.query(
+          `SELECT f.source_key,f.product_name,f.raw_data,f.last_seen_at
+           FROM file_market_items f
+           JOIN cost_item_file_links l ON l.file_market_item_id=f.id AND l.status='APPROVED'
+           JOIN cost_items ci ON ci.item_code=l.cost_item_code
+           WHERE f.supplier_code='BIM' AND ci.price_source='BIM'
+           ORDER BY f.id,ci.item_code FOR UPDATE OF f,l,ci`,
+        );
+        rows = mappedBimRows(
+          [
+            ...new Map(
+              existing.map((item) => [item.source_key, item]),
+            ).values(),
+          ],
+          rows,
+        );
+        replaceAvailability = false;
+      }
       const approvedLinkKeys = await approvedSupplierLinkKeys(
         client,
         supplierCode,
@@ -377,7 +398,9 @@ class MappingAutomationRepository {
           items.push(item);
           continue;
         }
-        const canonicalIds = await canonicalSupplierItemIds(client, item);
+        const canonicalIds = scoped
+          ? [item.id]
+          : await canonicalSupplierItemIds(client, item);
         const canonicalPlaceholders = canonicalIds
           .map((_, index) => `$${index + 1}`)
           .join(",");
@@ -390,6 +413,7 @@ class MappingAutomationRepository {
              LEFT JOIN product_cost_mappings pcm
                ON pcm.cost_item_code=l.cost_item_code
              WHERE l.file_market_item_id IN (${canonicalPlaceholders})
+               ${scoped ? "AND ci.price_source='BIM'" : ""}
                AND l.status='APPROVED'
              ORDER BY l.cost_item_code,pcm.marketplace,pcm.barcode`,
             canonicalIds,

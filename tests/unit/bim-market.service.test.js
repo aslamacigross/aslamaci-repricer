@@ -98,7 +98,7 @@ test("BİM canlı katalog kategori sonuçlarını tekilleştirir", async () => {
   assert.equal(calls[0].url, "https://api.test/graphql");
   assert.equal(calls[0].options.headers.cookie, undefined);
   assert.equal(calls[0].options.headers.authorization, undefined);
-  assert.equal(calls[0].variables.vendorID, "fu9o");
+  assert.equal(calls[0].variables.vendorID, "lbps");
   assert.equal(result.rows.length, 1);
   assert.equal(result.fullSnapshot, true);
   assert.equal(result.stats.categoriesScanned, 2);
