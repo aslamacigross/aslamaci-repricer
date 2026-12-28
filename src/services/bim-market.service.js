@@ -49,10 +49,11 @@ const BIM_CATEGORY_DEFINITIONS = Object.freeze([
   { id: "bb8f3912-3149-4a28-8ff6-9e56bfaab5d8", name: "Ev & Yaşam" },
   { id: "7d1cd6ca-ee33-4d78-8dae-64058f1ce4d5", name: "Pet Shop" },
   { id: "085ebfcd-53ce-4c72-b718-6a355348224b", name: "Bebek" },
-  {
-    id: "46a7f5c6-a163-4479-98e3-f29ce1358c71",
-    name: "Giyim & Aksesuar",
-  },
+  { id: "28ab61fc-b931-42b4-b54c-6fb14e6d24d2", name: "Ayın Çok Satanları" },
+  { id: "35697d48-9814-4802-8c6e-3512d3f7858f", name: "Yılbaşı" },
+  { id: "8b9cf634-8c29-465f-9bc0-d998c09d088c", name: "Markaya Özel" },
+  { id: "679f98ca-7100-495e-a9c1-6f2c99d8e5e4", name: "Red Bull" },
+  { id: "9fe4f96e-1e81-4c18-97a4-176f4495bd96", name: "Dondurulmuş Gıda" },
 ]);
 
 const BIM_CATALOG_QUERY = `
@@ -135,7 +136,9 @@ function productRow(
 ) {
   const productId = String(product?.productID || "").trim();
   const productName = String(product?.name || "").trim();
-  const price = Number(product?.price ?? product?.originalPrice);
+  // An original/reference price cannot fill in a failed live price read.
+  const price = product?.price;
+  if (typeof price !== "number") return null;
   if (!productId || !productName || !Number.isFinite(price) || price <= 0)
     return null;
   const desi = estimatePackageDesi(productName);
@@ -190,6 +193,7 @@ class BimMarketService {
     this.globalEntityId = globalEntityId;
     this.locale = locale;
     const categoryList = [...categories];
+    this.catalogCategories = categoryList;
     this.excludedCategories = categoryList.filter((category) =>
       isShippingExcludedCategory(category.name),
     );
@@ -244,10 +248,16 @@ class BimMarketService {
               .join(", ")}`,
           );
         const groups = body.data?.categoryProductList?.categoryProducts;
-        if (!Array.isArray(groups))
+        if (
+          !Array.isArray(groups) ||
+          !groups.length ||
+          groups.some((group) => !Array.isArray(group?.items)) ||
+          !groups.some((group) => group.items.length)
+        )
           throw new Error("BİM katalog API ürün listesi geçersiz");
         return groups;
       } catch (error) {
+        if (/API (401|403|429)\b/.test(error.message)) throw error;
         lastError = error;
         if (attempt >= this.retries) throw error;
         await new Promise((resolve) => setTimeout(resolve, 250 * 2 ** attempt));
@@ -258,14 +268,36 @@ class BimMarketService {
     throw lastError;
   }
 
-  async livePriceRows() {
+  async livePriceRows({ catalog = false } = {}) {
+    // Catalog discovery includes goods the shipping filter would skip.
+    // It grants no marketplace rights and creates no recipe.
+    const categories = catalog ? this.catalogCategories : this.categories;
+    const excluded = catalog ? [] : this.excludedCategories;
     const observedAt = new Date().toISOString();
-    const attempts = await Promise.allSettled(
-      this.categories.map(async (category) => ({
-        category,
-        groups: await this.fetchCategory(category),
-      })),
-    );
+    // Read each group once. Avoid a burst of requests and stop issuing new
+    // ones on provider refusal. Partial results never invalidate unseen rows.
+    const attempts = [];
+    let denied;
+    for (const category of categories) {
+      if (denied) {
+        attempts.push({
+          status: "rejected",
+          reason: new Error(
+            "Önceki erişim veya kapasite hatası nedeniyle okunmadı",
+          ),
+        });
+        continue;
+      }
+      try {
+        attempts.push({
+          status: "fulfilled",
+          value: { category, groups: await this.fetchCategory(category) },
+        });
+      } catch (reason) {
+        denied = /API (401|403|429)\b/.test(reason.message);
+        attempts.push({ status: "rejected", reason });
+      }
+    }
     const results = attempts
       .filter((attempt) => attempt.status === "fulfilled")
       .map((attempt) => attempt.value);
@@ -273,8 +305,8 @@ class BimMarketService {
       .map((attempt, index) =>
         attempt.status === "rejected"
           ? {
-              category: this.categories[index].name,
-              categoryId: this.categories[index].id,
+              category: categories[index].name,
+              categoryId: categories[index].id,
               error: attempt.reason?.message || "BİM kategori taranamadı",
             }
           : null,
@@ -290,7 +322,8 @@ class BimMarketService {
     const conflicts = new Set();
     let productsScanned = 0;
     let duplicates = 0;
-    let unavailable = 0;
+    let unavailable = 0,
+      invalid = 0;
     for (const result of results)
       for (const group of result.groups)
         for (const product of group.items || []) {
@@ -301,7 +334,12 @@ class BimMarketService {
             observedAt,
             vendorId: this.vendorId,
           });
-          if (!row) continue;
+          if (!row) {
+            invalid++;
+            if (product?.productID)
+              conflicts.add("bim-yemeksepeti:" + product.productID);
+            continue;
+          }
           const previous = rowsBySource.get(row.source_key);
           if (previous) {
             duplicates++;
@@ -309,6 +347,15 @@ class BimMarketService {
               previous.raw_data.attributes.sku !==
                 row.raw_data.attributes.sku ||
               previous.product_name !== row.product_name ||
+              previous.raw_data.global_catalog_id !==
+                row.raw_data.global_catalog_id ||
+              previous.raw_data.attributes.baseUnit !==
+                row.raw_data.attributes.baseUnit ||
+              previous.raw_data.attributes.baseContentValue !==
+                row.raw_data.attributes.baseContentValue ||
+              (previous.raw_data.original_price == null &&
+                Boolean(previous.raw_data.active_campaigns?.length) !==
+                  Boolean(row.raw_data.active_campaigns?.length)) ||
               previous.availability !== row.availability ||
               previous.raw_data.original_price !==
                 row.raw_data.original_price ||
@@ -317,7 +364,9 @@ class BimMarketService {
               conflicts.add(row.source_key);
           }
           if (row.availability === "UNAVAILABLE") unavailable++;
-          rowsBySource.set(row.source_key, row);
+          // Preserve the first real shelf as the source when the same listing
+          // is also present in a featured collection.
+          if (!previous) rowsBySource.set(row.source_key, row);
         }
     const rows = [...rowsBySource.values()].filter(
       (row) => !conflicts.has(row.source_key),
@@ -325,26 +374,25 @@ class BimMarketService {
     if (!rows.length) throw new Error("BİM canlı katalog boş döndü");
     return {
       rows,
-      fullSnapshot: failures.length === 0,
+      fullSnapshot: !failures.length && !invalid && !conflicts.size,
       stats: {
         provider: "yemeksepeti-bim-graphql",
         vendorId: this.vendorId,
-        categoriesRequested: this.categories.length,
+        categoriesRequested: categories.length,
         categoriesScanned: results.length,
         categoriesFailed: failures.length,
-        categoriesSkipped: this.excludedCategories.length,
-        excludedCategories: this.excludedCategories.map(
-          (category) => category.name,
-        ),
+        categoriesSkipped: excluded.length,
+        excludedCategories: excluded.map((category) => category.name),
         failedCategories: failures,
         categoryGroupsScanned: results.reduce(
           (sum, result) => sum + result.groups.length,
           0,
         ),
         productsScanned,
+        invalid,
         targetProducts: rows.length,
         duplicates,
-        conflicts: conflicts.size,
+        conflicts: [...conflicts].filter((key) => rowsBySource.has(key)).length,
         unavailable,
       },
     };

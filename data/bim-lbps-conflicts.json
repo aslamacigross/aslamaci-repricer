@@ -1,0 +1,44 @@
+[
+  {
+    "sourceKey": "bim-yemeksepeti:217921449",
+    "article": "1402282-8695077134080",
+    "costCode": "BIM_MERCY_MERCY_JASMINE_EDP_KADIN_PARFUMU_ML_50ML",
+    "reason": "Jasmine + Fresh setinin ikinci bileşeninde barkod farklı"
+  },
+  {
+    "sourceKey": "bim-yemeksepeti:217921451",
+    "article": "1402282-8695077134028",
+    "costCode": "BIM_MERCY_MERCY_NIGHT_EDP_KADIN_PARFUMU_ML_50ML",
+    "reason": "Night ×2 ile temsil edilen iki ayrı kokulu set"
+  },
+  {
+    "sourceKey": "bim-yemeksepeti:217921457",
+    "article": "1402282-8695077134097",
+    "costCode": "BIM_MERCY_MERCY_ROSE_EDP_KADIN_PARFUMU_ML_50ML",
+    "reason": "Rose + Fresh / Black setinde diğer varyant belirsiz"
+  },
+  {
+    "sourceKey": "bim-yemeksepeti:217921357",
+    "article": "1201865-8695077011350",
+    "costCode": "BIM_MR_MR_GREEN_ELDIVEN_LI",
+    "reason": "Ortak eldiven teklifinde SM ve ML ayrımı yok"
+  },
+  {
+    "sourceKey": "bim-yemeksepeti:223431408",
+    "article": "1200832-8695077007919",
+    "costCode": "BIM_MR_GREEN_MR_GREEN_MIKROFIBER_BEZ_LI",
+    "reason": "Üçlü bez setinde sarı bez kaynağı teyitsiz"
+  },
+  {
+    "sourceKey": "bim-yemeksepeti:217921027",
+    "article": "1200820-8695077008978",
+    "costCode": "BIM_MR_MR_GREEN_MIKROFIBER_CAM_BEZI_X_CM",
+    "reason": "Üçlü bez setinde sarı bez kaynağı teyitsiz"
+  },
+  {
+    "sourceKey": "bim-yemeksepeti:217921092",
+    "article": "1201786-8697713839946",
+    "costCode": "BIM_ASPEROX_ASPEROX_SPARX_DIAMOND_BULASIK_MAKINESI_KAPSULU_LU",
+    "reason": "Silinmiş 40’lı ilan ile 30’lu kaynak. Eski maliyet korunur."
+  }
+]

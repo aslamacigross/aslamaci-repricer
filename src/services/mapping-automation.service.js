@@ -1434,15 +1434,26 @@ class MappingAutomationService {
     const imported = await this.repository.importSupplierItems(
       normalizedCode,
       this.normalizeSupplierRows(normalizedCode, rows),
-      options,
+      normalizedCode === "BIM" && options.bimCatalog
+        ? {
+            ...options,
+            recalculateBim: (product, client) =>
+              this.costEngine.recalculate(
+                product.barcode,
+                client,
+                product.marketplace,
+              ),
+          }
+        : options,
     );
     const affectedProducts = affectedProductPairs(imported.affectedBarcodes);
-    for (const product of affectedProducts)
-      await this.costEngine.recalculate(
-        product.barcode,
-        undefined,
-        product.marketplace,
-      );
+    if (!imported.bimCatalog)
+      for (const product of affectedProducts)
+        await this.costEngine.recalculate(
+          product.barcode,
+          undefined,
+          product.marketplace,
+        );
     return {
       ...imported,
       recalculated: affectedProducts.length,
@@ -1487,18 +1498,22 @@ class MappingAutomationService {
         409,
         "SUPPLIER_LIVE_SOURCE_UNAVAILABLE",
       );
-    const live = await sourceService.livePriceRows();
+    const live =
+      normalizedCode === "BIM"
+        ? await sourceService.livePriceRows({ catalog: true })
+        : await sourceService.livePriceRows();
     const imported = await this.importSupplierItems(
       normalizedCode,
       live.rows,
       normalizedCode === "BIM"
-        ? { mappedBim: true, replaceAvailability: false }
+        ? { bimCatalog: true, replaceAvailability: false }
         : { replaceAvailability: Boolean(live.fullSnapshot) },
     );
     return {
       ...imported,
       metadata: {
         ...live.stats,
+        ...(imported.bimCatalog ? { bimCatalog: imported.bimCatalog } : {}),
         supplierCode: normalizedCode,
       },
     };

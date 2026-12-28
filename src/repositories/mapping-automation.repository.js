@@ -111,7 +111,11 @@ function supplierPriceTiersForImport(supplierCode, previous, row) {
 async function canonicalSupplierItemIds(client, item) {
   const normalizedName = String(item?.normalized_name || "").trim();
   const supplierCode = String(item?.supplier_code || "").trim();
-  if (!normalizedName || !supplierCode || supplierCode === "GRATIS")
+  if (
+    !normalizedName ||
+    !supplierCode ||
+    ["BIM", "GRATIS"].includes(supplierCode)
+  )
     return [item.id];
   const rows = (
     await client.query(
@@ -185,38 +189,41 @@ class MappingAutomationRepository {
   async importSupplierItems(
     supplierCode,
     rows,
-    { replaceAvailability = false, mappedBim = false } = {},
+    { replaceAvailability = false, bimCatalog = false, recalculateBim } = {},
   ) {
     return this.withTransaction(async (client) => {
       let created = 0;
       let changed = 0;
       let costCodesUpdated = 0;
-      const scoped = supplierCode === "BIM" && mappedBim;
+      const scoped = supplierCode === "BIM" && bimCatalog;
+      let catalog, previousByKey, approvedLinkKeys;
+      const costConflicts = [];
       if (scoped) {
-        const { mappedBimRows } = require("../domain/bim-offer");
-        const { rows: existing } = await client.query(
-          `SELECT f.source_key,f.product_name,f.raw_data,f.last_seen_at
-           FROM file_market_items f
-           JOIN cost_item_file_links l ON l.file_market_item_id=f.id AND l.status='APPROVED'
-           JOIN cost_items ci ON ci.item_code=l.cost_item_code
-           WHERE f.supplier_code='BIM' AND ci.price_source='BIM'
-           ORDER BY f.id,ci.item_code FOR UPDATE OF f,l,ci`,
+        const { reconcileBimCatalog } = require("../domain/bim-offer");
+        // A new store has different listing keys. Resolve against the whole
+        // provider catalog before looking at any user's cost links.
+        await client.query(
+          "SELECT pg_advisory_xact_lock(hashtext('aslamaci:bim-catalog-import'))",
         );
-        rows = mappedBimRows(
-          [
-            ...new Map(
-              existing.map((item) => [item.source_key, item]),
-            ).values(),
-          ],
+        const { rows: existing } = await client.query(
+          `SELECT f.id,f.supplier_code,f.source_key,f.product_name,f.availability,
+                  f.last_seen_at,f.price_changed_at,f.current_price,f.raw_data,
+                  EXISTS(SELECT 1 FROM cost_item_file_links l
+                         WHERE l.file_market_item_id=f.id AND l.status='APPROVED') linked
+           FROM file_market_items f WHERE f.supplier_code='BIM' ORDER BY f.id FOR UPDATE OF f`,
+        );
+        previousByKey = new Map(existing.map((x) => [x.source_key, x]));
+        catalog = reconcileBimCatalog(existing, rows);
+        rows = catalog.observations;
+        // Even a successful scan cannot infer delisting in a different store.
+        replaceAvailability = false;
+      } else {
+        approvedLinkKeys = await approvedSupplierLinkKeys(
+          client,
+          supplierCode,
           rows,
         );
-        replaceAvailability = false;
       }
-      const approvedLinkKeys = await approvedSupplierLinkKeys(
-        client,
-        supplierCode,
-        rows,
-      );
       const affectedProducts = new Map();
       const gratisSettings =
         supplierCode === "GRATIS"
@@ -242,12 +249,14 @@ class MappingAutomationRepository {
       const items = [];
       for (const observed of rows) {
         let row = observed;
-        const previous = (
-          await client.query(
-            "SELECT * FROM file_market_items WHERE source_key=$1 FOR UPDATE",
-            [row.source_key],
-          )
-        ).rows[0];
+        const previous = scoped
+          ? previousByKey.get(row.source_key)
+          : (
+              await client.query(
+                "SELECT * FROM file_market_items WHERE source_key=$1 FOR UPDATE",
+                [row.source_key],
+              )
+            ).rows[0];
         if (previous && previous.supplier_code !== supplierCode) {
           const error = new Error(
             `Tedarikçi kaynak anahtarı çakışıyor: ${row.source_key}`,
@@ -339,6 +348,7 @@ class MappingAutomationRepository {
                 THEN EXCLUDED.last_seen_at
                 ELSE file_market_items.price_changed_at END,
               updated_at=NOW()
+              ${scoped ? "WHERE file_market_items.supplier_code='BIM' AND file_market_items.id=$19" : ""}
             RETURNING *`,
             [
               row.source_key,
@@ -363,9 +373,12 @@ class MappingAutomationRepository {
               row.estimated_unit_desi || null,
               row.desi_confidence || "LOW",
               JSON.stringify(priceTiers),
+              ...(scoped ? [previous?.id ?? null] : []),
             ],
           )
         ).rows[0];
+        if (scoped && !item)
+          throw new Error("BİM katalog kimliği eşzamanlı değişti");
         item.price_tiers = isVerifiedBizimProductDetailTiers(
           supplierCode,
           row.raw_data,
@@ -388,12 +401,15 @@ class MappingAutomationRepository {
           );
         if (!previous) created++;
         if (priceChanged) changed++;
-        const hasApprovedLink =
-          (supplierCode !== "GRATIS" &&
-            approvedLinkKeys.normalizedNames.has(
-              String(item.normalized_name || "").trim(),
-            )) ||
-          approvedLinkKeys.sourceKeys.has(String(item.source_key || "").trim());
+        const hasApprovedLink = scoped
+          ? previous?.linked && catalog.verified.has(item.source_key)
+          : (!["BIM", "GRATIS"].includes(supplierCode) &&
+              approvedLinkKeys.normalizedNames.has(
+                String(item.normalized_name || "").trim(),
+              )) ||
+            approvedLinkKeys.sourceKeys.has(
+              String(item.source_key || "").trim(),
+            );
         if (!hasApprovedLink) {
           items.push(item);
           continue;
@@ -413,10 +429,22 @@ class MappingAutomationRepository {
              LEFT JOIN product_cost_mappings pcm
                ON pcm.cost_item_code=l.cost_item_code
              WHERE l.file_market_item_id IN (${canonicalPlaceholders})
-               ${scoped ? "AND ci.price_source='BIM'" : ""}
+               ${
+                 scoped
+                   ? `AND ci.price_source='BIM' AND ci.lifecycle_status='ACTIVE'
+                 AND (ci.source_checked_at IS NULL OR ci.source_checked_at < $2)
+                 AND NOT EXISTS (SELECT 1 FROM cost_item_file_links other
+                     WHERE other.cost_item_code=ci.item_code AND other.status='APPROVED'
+                     AND other.file_market_item_id<>l.file_market_item_id)
+                 AND (NOT EXISTS (SELECT 1 FROM cost_item_supplier_offers s WHERE s.cost_item_id=ci.id OR s.supplier_offer_id=l.file_market_item_id)
+                   OR EXISTS (SELECT 1 FROM cost_item_supplier_offers s WHERE s.cost_item_id=ci.id
+                     AND s.supplier_offer_id=l.file_market_item_id AND s.is_selected AND s.status='APPROVED'))`
+                   : ""
+               }
                AND l.status='APPROVED'
-             ORDER BY l.cost_item_code,pcm.marketplace,pcm.barcode`,
-            canonicalIds,
+             ORDER BY l.cost_item_code,pcm.marketplace,pcm.barcode
+             ${scoped ? "FOR UPDATE OF l,ci" : ""}`,
+            scoped ? [item.id, row.observed_at] : canonicalIds,
           )
         ).rows;
         for (const costCode of [
@@ -425,6 +453,27 @@ class MappingAutomationRepository {
           const linkedRows = links.filter(
             (link) => link.cost_item_code === costCode,
           );
+          if (scoped) {
+            const reason = require("../domain/bim-offer").bimLegacyConflict(
+              row,
+              costCode,
+            );
+            if (
+              reason ||
+              linkedRows.some(
+                (link) =>
+                  link.effective_unit_cost != null ||
+                  link.supplier_price_tier != null,
+              )
+            ) {
+              costConflicts.push({
+                sourceKey: item.source_key,
+                costCode,
+                reason: reason || "SPECIFIC_COST",
+              });
+              continue;
+            }
+          }
           const oldUnitCost = Number(linkedRows[0]?.unit_cost || 0);
           const baseUnitCost = Number(item.current_price);
           if (
@@ -495,20 +544,21 @@ class MappingAutomationRepository {
                 (availabilityChanged ||
                   previous?.raw_data?.historical_price_only))
             ) {
-              await client.query(
-                `UPDATE product_cost_mappings SET
+              if (!scoped)
+                await client.query(
+                  `UPDATE product_cost_mappings SET
                    effective_unit_cost=$4,
                    supplier_price_tier=$5::jsonb,
                    updated_at=NOW()
                  WHERE marketplace=$1 AND barcode=$2 AND cost_item_code=$3`,
-                [
-                  linked.marketplace,
-                  linked.barcode,
-                  costCode,
-                  tierUnitCost,
-                  JSON.stringify(tier.tier || null),
-                ],
-              );
+                  [
+                    linked.marketplace,
+                    linked.barcode,
+                    costCode,
+                    tierUnitCost,
+                    JSON.stringify(tier.tier || null),
+                  ],
+                );
               affectedProducts.set(
                 productPairKey(linked.marketplace, linked.barcode),
                 {
@@ -582,8 +632,23 @@ class MappingAutomationRepository {
           unavailable = result.rowCount;
         }
       }
+      if (scoped && affectedProducts.size) {
+        // Recalculate the union once, after all changed components, in the
+        // same transaction as the observations, history and cost events.
+        for (const product of affectedProducts.values())
+          await recalculateBim(product, client);
+      }
       return {
         processed: rows.length,
+        ...(scoped
+          ? {
+              bimCatalog: {
+                held: catalog.held,
+                costConflicts,
+                verified: catalog.verified.size,
+              },
+            }
+          : {}),
         ...(supplierCode === "GRATIS"
           ? { missing_price_identities: missingPriceIdentities }
           : {}),
