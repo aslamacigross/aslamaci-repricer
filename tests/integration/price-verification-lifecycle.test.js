@@ -2217,59 +2217,69 @@ async function recoverySetup(m = "TRENDYOL", historical = 550) {
   };
   return { scope, advance, tick, old, create, generateNew };
 }
-for (const missing of [true, false])
-  test(`R4C: restart, late 550 after verified 600, second independent 600, missing Buybox=${missing}`, async () => {
-    const m = "TRENDYOL";
-    const { advance, tick, old, create, generateNew } = await recoverySetup();
-    if (missing)
+for (const m of ["TRENDYOL", "HEPSIBURADA"])
+  for (const missing of [true, false])
+    test(`R4C: ${m} restart, late 550 after verified 600, second independent 600, missing Buybox=${missing}`, async () => {
+      const { advance, tick, old, create, generateNew } =
+        await recoverySetup(m);
+      if (m === "HEPSIBURADA") hbStage5Quote(m);
+      if (missing)
+        await db.query(
+          "UPDATE products SET rank=NULL,buybox_price=NULL,buybox_updated_at=NULL WHERE marketplace=$1",
+          [m],
+        );
+      const id = await generateNew();
+      await executors[m].apply(id, "system");
+      assert.equal(posts[m], 1);
+      assert.equal((await actions.get(id)).status, "AWAITING_RESULT");
+      provider[m].status = "SUCCESS";
+      provider[m].price = 600;
+      await learning[m].verifyPendingActions(id);
+      assert.equal((await actions.get(id)).status, "SUCCESS");
+      repricer.independent = create();
+      provider[m].price = 550;
+      const {
+        CostEngineService,
+      } = require("../../src/services/cost-engine.service");
+      actions.costEngine = new CostEngineService(db);
       await db.query(
-        "UPDATE products SET rank=NULL,buybox_price=NULL,buybox_updated_at=NULL WHERE marketplace='TRENDYOL'",
+        `INSERT INTO packaging_rules(id,marketplace,rule_scope,match_value,packaging_cost,min_desi,max_desi,active)
+       VALUES (80001,$1,'BARCODE','VERIFY',25,0,10,true) ON CONFLICT (id) DO NOTHING`,
+        [m],
       );
-    const id = await generateNew();
-    await approval.apply(id, "system");
-    assert.equal(posts[m], 1);
-    assert.equal((await actions.get(id)).status, "AWAITING_RESULT");
-    provider[m].status = "SUCCESS";
-    provider[m].price = 600;
-    await learning[m].verifyPendingActions(id);
-    assert.equal((await actions.get(id)).status, "SUCCESS");
-    repricer.independent = create();
-    provider[m].price = 550;
-    const {
-      CostEngineService,
-    } = require("../../src/services/cost-engine.service");
-    actions.costEngine = new CostEngineService(db);
-    await db.query(`INSERT INTO packaging_rules(id,marketplace,rule_scope,match_value,packaging_cost,min_desi,max_desi,active)
-       VALUES (80001,'TRENDYOL','BARCODE','VERIFY',25,0,10,true) ON CONFLICT (id) DO NOTHING;
-       UPDATE products SET target_profit=71.81 WHERE marketplace='TRENDYOL'`);
-    advance();
-    assert.equal((await tick()).status, "REASSESS_OWN_PRICE");
-    assert.equal((await products.get("VERIFY", m)).buybox_updated_at, null);
-    assert.equal(+(await products.get("VERIFY", m)).min_price, 600);
-    if (!missing)
       await db.query(
-        "update products set buybox_updated_at=now() where marketplace='TRENDYOL'",
+        "UPDATE products SET target_profit=$1 WHERE marketplace=$2",
+        [m === "TRENDYOL" ? 71.81 : 51.41, m],
       );
-    advance();
-    const second = await generateNew();
-    assert.notEqual(id, second);
-    assert.notEqual(
-      (await actions.get(id)).idempotency_key,
-      (await actions.get(second)).idempotency_key,
-    );
-    await approval.apply(second, "system");
-    assert.equal(posts[m], 2);
-    assert.equal(+(await actions.get(second)).proposed_price, 600);
-    provider[m].status = "SUCCESS";
-    provider[m].price = 600;
-    await learning[m].verifyPendingActions(second);
-    assert.equal((await actions.get(second)).status, "SUCCESS");
-    assert.deepEqual(
-      (await db.query("select * from repricer_actions where id=$1", [old.id]))
-        .rows[0],
-      old,
-    );
-  });
+      advance();
+      assert.equal((await tick()).status, "REASSESS_OWN_PRICE");
+      assert.equal((await products.get("VERIFY", m)).buybox_updated_at, null);
+      assert.equal(+(await products.get("VERIFY", m)).min_price, 600);
+      if (!missing)
+        await db.query(
+          "update products set buybox_updated_at=now() where marketplace=$1",
+          [m],
+        );
+      advance();
+      const second = await generateNew();
+      assert.notEqual(id, second);
+      assert.notEqual(
+        (await actions.get(id)).idempotency_key,
+        (await actions.get(second)).idempotency_key,
+      );
+      await executors[m].apply(second, "system");
+      assert.equal(posts[m], 2);
+      assert.equal(+(await actions.get(second)).proposed_price, 600);
+      provider[m].status = "SUCCESS";
+      provider[m].price = 600;
+      await learning[m].verifyPendingActions(second);
+      assert.equal((await actions.get(second)).status, "SUCCESS");
+      assert.deepEqual(
+        (await db.query("select * from repricer_actions where id=$1", [old.id]))
+          .rows[0],
+        old,
+      );
+    });
 test("R4C: same target, concurrent workers and restart cannot mint two children", async () => {
   const { tick, old, advance, create, scope } = await recoverySetup(
     "TRENDYOL",
@@ -3608,7 +3618,7 @@ for (const m of ["TRENDYOL", "HEPSIBURADA"]) {
 // The probe must share the snapshot and must not borrow another connection.
 for (const pending of [false, true])
   test(
-    "independent rank-one reuses the checked-out client, pending=" + pending,
+    "R4C: rank-one profit is outside the floor-only scope, pending=" + pending,
     async () => {
       const { tick, advance } = await recoverySetup();
       await db.query(
@@ -3616,7 +3626,7 @@ for (const pending of [false, true])
       );
       provider.TRENDYOL.price = 900;
       const first = await tick();
-      assert.equal(first.status, "OBSERVE_AGAIN");
+      assert.equal(first.status, "RECOVERY_FLOOR_ONLY");
       advance();
       if (pending)
         await db.query(
@@ -3634,7 +3644,329 @@ for (const pending of [false, true])
       };
       const second = await tick();
       assert.equal(borrowed, 0);
-      assert.equal(second.status, pending ? "PROBE_PENDING" : "CREATED");
+      assert.equal(second.status, "RECOVERY_FLOOR_ONLY");
       assert.equal(posts.TRENDYOL, 0);
     },
   );
+
+// Stage 5. The only authority considered here is an independent upward
+// decision at the current floor. These providers are in-memory fixtures.
+function hbStage5Quote(m, current = 550) {
+  const exec = executors[m];
+  exec.uploadBackpressure = new HepsiburadaUploadBackpressure(
+    actions.withTransaction,
+    "isolated",
+  );
+  exec.hepsiburada.readCommissionForPrice = async () => ({
+    merchantId: "test",
+    merchantSku: "VERIFY",
+    hbSku: "HB-VERIFY",
+    rate: 17,
+    quotedPrice: current,
+    source: "HEPSIBURADA_COMMISSION_API",
+    requestScope: "AUTHENTICATED_MERCHANT_GET",
+    checkedAt: new Date(repricer.independent.now()).toISOString(),
+    vatBasis: "EXCLUDED",
+  });
+}
+for (const m of ["TRENDYOL", "HEPSIBURADA"]) {
+  for (const [label, price, rank, bb] of [
+    ["equal", 600, 2, 795],
+    ["decrease", 810, 2, 765],
+    ["retention", 810, 1, 810],
+    ["higher after delayed POST", 960, 3, 781],
+  ])
+    test(
+      "Stage 5 " + m + " holds " + label + " despite fresh Buybox",
+      async () => {
+        const { tick, advance, old } = await recoverySetup(m);
+        if (m === "HEPSIBURADA") hbStage5Quote(m, price);
+        await db.query(
+          "UPDATE products SET my_price=$1,rank=$2,buybox_price=$3,second_price=880,third_price=902 WHERE marketplace=$4",
+          [price, rank, bb, m],
+        );
+        let reads = 0;
+        provider[m].price = price;
+        provider[m].onRead = () => {
+          reads++;
+        };
+        for (let i = 0; i < 3; i++) {
+          assert.equal((await tick()).status, "RECOVERY_FLOOR_ONLY");
+          advance();
+        }
+        assert.equal(reads, 0);
+        assert.equal(posts[m], 0);
+        assert.equal((await actions.openAutomationActions(m)).length, 0);
+        assert.equal((await actions.get(old.id)).status, "SENDING");
+      },
+    );
+  test(
+    "Stage 5 " +
+      m +
+      " cannot edit, bulk approve or carry human permission into a recovery",
+    async () => {
+      const { tick, advance, old } = await recoverySetup(m);
+      if (m === "HEPSIBURADA") hbStage5Quote(m);
+      assert.equal((await tick()).status, "OBSERVE_AGAIN");
+      advance();
+      const { id } = await tick();
+      assert.ok(id);
+      for (const f of [
+        () => approval.approve(id, "operator"),
+        () => approval.approveMany([id], "operator"),
+        () => approval.editAndApprove(id, { proposedPrice: 650 }, "operator"),
+      ])
+        await assert.rejects(f, { code: "REVIEW_OWNER" });
+      const child = await actions.get(id);
+      assert.equal(child.status, "PENDING");
+      assert.equal(child.approved_by, null);
+      assert.equal(+child.proposed_price, 600);
+      assert.notEqual(child.idempotency_key, old.idempotency_key);
+      assert.equal(posts[m], 0);
+    },
+  );
+  test(
+    "Stage 5 " +
+      m +
+      " higher own price at the last GET cannot trigger a decrease",
+    async () => {
+      const { generateNew, old } = await recoverySetup(m);
+      if (m === "HEPSIBURADA") hbStage5Quote(m);
+      const id = await generateNew();
+      provider[m].price = 670;
+      await assert.rejects(executors[m].apply(id, "system"), {
+        code: "MARKET_PRICE_MISMATCH",
+      });
+      assert.equal(posts[m], 0);
+      assert.equal((await actions.get(old.id)).status, "SENDING");
+    },
+  );
+  test(
+    "Stage 5 " + m + " changed minimum before claim cancels the old intent",
+    async () => {
+      const { generateNew, old } = await recoverySetup(m);
+      if (m === "HEPSIBURADA") hbStage5Quote(m);
+      const id = await generateNew();
+      await db.query(
+        "UPDATE products SET min_price=520,calculated_min_price=520 WHERE marketplace=$1",
+        [m],
+      );
+      await assert.rejects(executors[m].apply(id, "system"));
+      assert.equal(posts[m], 0);
+      assert.equal((await actions.get(old.id)).status, "SENDING");
+    },
+  );
+  test(
+    "Stage 5 " +
+      m +
+      " no child from a missing recipe, invalid ownership or delayed receipt",
+    async () => {
+      const { advance, tick, old } = await recoverySetup(m);
+      await db.query(
+        "DELETE FROM product_cost_mappings WHERE barcode='VERIFY' AND marketplace=$1",
+        [m],
+      );
+      assert.equal((await tick()).status, "RECIPE_CHANGED");
+      await db.query(
+        "INSERT INTO product_cost_mappings(marketplace,barcode,cost_item_code,quantity) VALUES($1,'VERIFY','RC',1)",
+        [m],
+      );
+      advance();
+      provider[m].wrongIdentity = true;
+      assert.equal((await tick()).status, "LISTING_IDENTITY");
+      advance();
+      provider[m].wrongIdentity = false;
+      if (m === "HEPSIBURADA") hbStage5Quote(m);
+      assert.equal((await tick()).status, "OBSERVE_AGAIN");
+      await db.query(
+        "UPDATE repricer_actions SET batch_id='delayed' WHERE id=$1",
+        [old.id],
+      );
+      advance();
+      assert.equal((await tick()).status, "HISTORY_CHANGED");
+      assert.equal((await actions.openAutomationActions(m)).length, 0);
+      assert.equal(posts[m], 0);
+    },
+  );
+  test(
+    "Stage 5 " + m + " cannot use a different target or hide another sender",
+    async () => {
+      const { tick, advance, old } = await recoverySetup(m);
+      if (m === "HEPSIBURADA") hbStage5Quote(m);
+      assert.equal((await tick()).status, "OBSERVE_AGAIN");
+      await db.query(
+        "INSERT INTO repricer_actions(marketplace,barcode,old_price,proposed_price,status,source,action,idempotency_key) VALUES($1,'VERIFY',550,800,'SENDING','AUTO','FIYAT_ARTIR','another-owner')",
+        [m],
+      );
+      advance();
+      assert.equal((await tick()).status, "OTHER_OWNER_OR_DEBT");
+      assert.equal((await actions.get(old.id)).status, "SENDING");
+      assert.equal(posts[m], 0);
+    },
+  );
+  test(
+    "Stage 5 " +
+      m +
+      " a first successful scoped rise does not grant a competitive follow-up",
+    async () => {
+      const { generateNew, tick, advance, create, old } =
+        await recoverySetup(m);
+      if (m === "HEPSIBURADA") hbStage5Quote(m);
+      const id = await generateNew();
+      await executors[m].apply(id, "system");
+      const before = await actions.get(id);
+      assert.ok(before.api_response.dispatchReceipt);
+      assert.equal(before.status, "AWAITING_RESULT");
+      advance();
+      assert.equal((await tick()).status, "OTHER_OWNER_OR_DEBT");
+      provider[m].status = "SUCCESS";
+      provider[m].price = 600;
+      await learning[m].verifyPendingActions(id);
+      assert.equal((await actions.get(id)).status, "SUCCESS");
+      repricer.independent = create();
+      await db.query(
+        "UPDATE products SET rank=1,buybox_price=600,second_price=680,third_price=690,buybox_updated_at=NOW() WHERE marketplace=$1",
+        [m],
+      );
+      for (let i = 0; i < 2; i++) {
+        advance();
+        assert.equal((await tick()).status, "RECOVERY_FLOOR_ONLY");
+      }
+      assert.equal((await actions.get(old.id)).status, "SENDING");
+      assert.equal((await actions.openAutomationActions(m)).length, 0);
+      assert.equal(posts[m], 1);
+    },
+  );
+}
+test("Stage 5 HB requires the same listing on the last GET even with current competition", async () => {
+  const m = "HEPSIBURADA";
+  const { generateNew } = await recoverySetup(m);
+  hbStage5Quote(m);
+  const id = await generateNew();
+  const hb = executors[m].hepsiburada;
+  hb.readListingForPrice = async (input) => {
+    assert.equal(input.requireExact, true);
+    return {
+      merchantSku: "OTHER",
+      hbSku: "HB-VERIFY",
+      price: 550,
+      availableStock: 5,
+    };
+  };
+  await assert.rejects(executors[m].apply(id, "system"), {
+    code: "MARKET_IDENTITY_MISMATCH",
+  });
+  assert.equal(posts[m], 0);
+});
+
+for (const m of ["TRENDYOL", "HEPSIBURADA"]) {
+  test(
+    "Stage 5 " +
+      m +
+      " an explicit profit percentage also covers shipping, service and packaging",
+    async () => {
+      const { advance, tick, old } = await recoverySetup(m);
+      if (m === "HEPSIBURADA") hbStage5Quote(m);
+      await db.query(
+        "UPDATE product_settings SET minimum_profit_pct=$2 WHERE marketplace=$1",
+        [m, m === "TRENDYOL" ? 18 : 14],
+      );
+      for (let n = 0; n < 2; n++) {
+        const result = await tick();
+        assert.ok(
+          ["RECOVERY_FLOOR_ONLY", "DECISION_UNSAFE", "CASH_DEFICIT"].includes(
+            result.status,
+          ),
+          result.status,
+        );
+        advance();
+      }
+      assert.equal((await actions.get(old.id)).status, "SENDING");
+      assert.equal((await actions.openAutomationActions(m)).length, 0);
+      assert.equal(posts[m], 0);
+    },
+  );
+}
+
+test("Stage 5 HB finishes a due observation pair before the evidence expires across 18 scopes", async () => {
+  const m = "HEPSIBURADA";
+  const { scope, advance, tick, old } = await recoverySetup(m);
+  hbStage5Quote(m);
+  const worker = repricer.independent;
+  const config = worker.config();
+  const pending = Array.from({ length: 17 }, (_, n) => ({
+    ...scope,
+    actionId: scope.actionId + 1000 + n,
+    barcode: "OTHER-" + n,
+  }));
+  worker.config = () => ({
+    ...config,
+    independentReviewScopes: [scope, ...pending],
+  });
+  const calls = [];
+  const step = worker.tick.bind(worker);
+  worker.tick = async (s) => {
+    calls.push(s.barcode);
+    return step(s);
+  };
+  assert.equal((await tick()).status, "OBSERVE_AGAIN");
+  for (let i = 0; i < 11; i++) advance();
+  const result = await tick();
+  assert.deepEqual(calls, ["VERIFY", "VERIFY"]);
+  assert.equal(result.status, "CREATED");
+  assert.equal((await actions.get(result.id)).approved_by, null);
+  assert.equal((await actions.get(old.id)).status, "SENDING");
+  for (let i = 0; i < 11; i++) advance();
+  await tick();
+  assert.equal(calls[2], "OTHER-0");
+  assert.equal(posts[m], 0);
+});
+
+for (const m of ["TRENDYOL", "HEPSIBURADA"]) {
+  test(
+    "Stage 5 " +
+      m +
+      " a delayed higher listing after verification is observed and cannot be repriced down",
+    async () => {
+      const { advance, tick, old, generateNew, create } = await recoverySetup(
+        m,
+        720,
+      );
+      if (m === "HEPSIBURADA") hbStage5Quote(m);
+      await db.query(
+        "UPDATE products SET rank=NULL,buybox_price=NULL,buybox_updated_at=NULL WHERE marketplace=$1",
+        [m],
+      );
+      const first = await generateNew();
+      await executors[m].apply(first, "system");
+      provider[m].price = 600;
+      provider[m].status = "SUCCESS";
+      await learning[m].verifyPendingActions(first);
+      assert.equal((await actions.get(first)).status, "SUCCESS");
+      repricer.independent = create();
+      const {
+        CostEngineService,
+      } = require("../../src/services/cost-engine.service");
+      actions.costEngine = new CostEngineService(db);
+      await db.query(
+        "INSERT INTO packaging_rules(id,marketplace,rule_scope,match_value,packaging_cost,min_desi,max_desi,active) VALUES (80001,$1,'BARCODE','VERIFY',25,0,10,true)",
+        [m],
+      );
+      provider[m].price = 720;
+      advance();
+      assert.equal((await tick()).status, "REASSESS_OWN_PRICE");
+      const p = await products.get("VERIFY", m);
+      assert.equal(+p.my_price, 720);
+      assert.ok(+p.min_price > 0 && +p.min_price < 720);
+      advance();
+      assert.equal((await tick()).status, "RECOVERY_FLOOR_ONLY");
+      assert.equal(posts[m], 1);
+      assert.equal((await actions.openAutomationActions(m)).length, 0);
+      assert.deepEqual(
+        (await db.query("SELECT * FROM repricer_actions WHERE id=$1", [old.id]))
+          .rows[0],
+        old,
+      );
+    },
+  );
+}

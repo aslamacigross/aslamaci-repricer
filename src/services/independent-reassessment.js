@@ -1,3 +1,4 @@
+const { exactFloorRepair } = require("../domain/recovery-floor");
 const { createHash } = require("node:crypto");
 const { toMoneyMinor } = require("../domain/pricing");
 const digest = (x) =>
@@ -101,11 +102,7 @@ function independentReview({
     same(d.target, p.target) &&
     same(d.historicalTarget, p.historicalTarget) &&
     s.actionId === p.actionId &&
-    ((d.kind === "MIN_FIYATA_TOPARLA" &&
-      d.from < d.minimum &&
-      d.target > d.from) ||
-      (d.kind === "FIYAT_ARTIR" && d.target > d.from) ||
-      (d.kind === "FIYAT_DUSUR" && d.target < d.from));
+    exactFloorRepair(d.kind, d.from, d.target, d.minimum);
   async function tick(s) {
     if (!valid(s)) return result("INVALID_SCOPE");
     const k = key(s),

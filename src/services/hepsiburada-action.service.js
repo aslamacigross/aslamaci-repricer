@@ -722,10 +722,13 @@ class HepsiburadaActionService {
     let floorPreflight;
     let cashPreflight;
     try {
+      const exactListing = Boolean(
+        locked.safety_checks?.ownFloor || locked.safety_checks?.independent,
+      );
       const listing = await this.hepsiburada.readListingForPrice({
         merchantSku: product.merchant_sku || product.barcode,
         hbSku: product.hb_sku || product.marketplace_product_id,
-        ...(locked.safety_checks?.ownFloor ? { requireExact: true } : {}),
+        ...(exactListing ? { requireExact: true } : {}),
       });
       if (!listing)
         throw new AppError(
@@ -734,8 +737,12 @@ class HepsiburadaActionService {
           "MARKET_PRODUCT_NOT_FOUND",
         );
       if (
-        locked.safety_checks?.ownFloor &&
+        exactListing &&
         (!matchesOwnListing(product, listing) ||
+          (product.listing_id &&
+            listing.listingId &&
+            product.listing_id !== listing.listingId) ||
+          !(listingStock(listing) > 0) ||
           [listing.merchantId, listing.sellerId].some(
             (id) =>
               id != null &&
@@ -750,10 +757,7 @@ class HepsiburadaActionService {
         );
       const marketPrice = listingPrice(
         listing,
-        Boolean(
-          locked.safety_checks?.hbFloorRecovery ||
-          locked.safety_checks?.ownFloor,
-        ),
+        Boolean(locked.safety_checks?.hbFloorRecovery || exactListing),
       );
       await this.actions.recordMarketPreflight(id, marketPrice, locked);
       if (

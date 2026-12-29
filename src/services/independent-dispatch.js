@@ -1,3 +1,4 @@
+const { exactFloorRepair } = require("../domain/recovery-floor");
 const { createHash } = require("node:crypto");
 const { env } = require("../config/env");
 const { AppError } = require("../utils/errors");
@@ -21,6 +22,8 @@ const HB = "HEPSIBURADA";
 const name = (s) =>
   "r4c_review_" + digest([s.marketplace, s.barcode, s.merchant, s.actionId]);
 const minute = 60000;
+const observationWindow = (marketplace) =>
+  (marketplace === HB ? 20 : 5) * minute;
 // Activation requires an inventory attestation from a completed worker drain.
 // Merely finding a stale SENDING row never adds it to that scope.
 class IndependentDispatch {
@@ -186,6 +189,8 @@ class IndependentDispatch {
         p.stock_quantity > 0 &&
         !p.blacklisted &&
         p.data_complete &&
+        Number.isFinite(+p.my_price) &&
+        p.my_price > 0 &&
         p.min_price > 0 &&
         p.calculated_product_cost > 0 &&
         p.commission_rate > 0 &&
@@ -295,6 +300,7 @@ class IndependentDispatch {
       p.active_seller_discount,
       p.special_commission_active,
       p.campaign_adjustment_updated_at,
+      p.listing_id,
       p.hb_sku,
       p.merchant_sku,
       recipe,
@@ -306,7 +312,16 @@ class IndependentDispatch {
     ]);
     return { v, p, fp, shipping, last, competitive };
   }
+  isRepair({ p, v }) {
+    const minimum = Math.max(+p.min_price, +(p.minimum_price ?? 0));
+    return (
+      eq(minimum, v.minPrice) &&
+      eq(p.my_price, v.oldPrice) &&
+      exactFloorRepair(v.action, p.my_price, v.proposedPrice, minimum)
+    );
+  }
   checkTarget(s, { p, v, shipping, competitive }, quote) {
+    hold(this.isRepair({ p, v }), "RECOVERY_FLOOR_ONLY");
     hold(
       competitive ||
         (v.safetyChecks.ownFloor &&
@@ -317,7 +332,7 @@ class IndependentDispatch {
       "STALE_BUYBOX",
     );
     hold(
-      v.action !== "KORU" &&
+      v.action === "MIN_FIYATA_TOPARLA" &&
         v.safetyChecks.safe &&
         !v.safetyChecks.hbPilot &&
         !v.safetyChecks.hbCash &&
@@ -367,17 +382,18 @@ class IndependentDispatch {
         p.packaging_cost -
         p.service_fee;
     }
+    // Use the same cost base as normal AUTO safety checks. The historical
+    // action is never authority to waive a user-defined return or margin.
+    const base =
+      +p.calculated_product_cost + +cost + +p.packaging_cost + +p.service_fee;
+    const cents = toMoneyMinor(profit);
     hold(
       Number.isFinite(profit) &&
-        toMoneyMinor(profit) >=
-          toMoneyMinor(
-            Math.max(
-              +p.target_profit,
-              +p.minimum_profit_tl || 0,
-              ((+p.minimum_profit_pct || 0) * p.calculated_product_cost) / 100,
-              ((+p.minimum_margin_pct || 0) * t) / 100,
-            ),
-          ),
+        base > 0 &&
+        cents >=
+          toMoneyMinor(Math.max(+p.target_profit, +p.minimum_profit_tl || 0)) &&
+        cents * 100 >= (+p.minimum_profit_pct || 0) * toMoneyMinor(base) &&
+        cents * 100 >= (+p.minimum_margin_pct || 0) * toMoneyMinor(t),
       "CASH_DEFICIT",
     );
   }
@@ -389,6 +405,12 @@ class IndependentDispatch {
     hold(
       s &&
         action.source === "AUTO" &&
+        exactFloorRepair(
+          action.action,
+          action.old_price,
+          action.proposed_price,
+          action.min_price,
+        ) &&
         action.approved_by === "system" &&
         !action.reverts_action_id &&
         action.idempotency_key === proof.intent &&
@@ -424,19 +446,26 @@ class IndependentDispatch {
         )
       ).rows.map((x) => [x.key, x.value]),
     );
+    // With several SKUs a strict round-robin can make *every* second
+    // observation expire. Complete an existing pair in the same GET budget.
+    // After creation fp is cleared, so the next SKU can use the next turn.
+    const now = this.now();
     const due = scopes
-      .filter(
-        (s) =>
-          (state.get(name(s))?.next || 0) <= this.now() &&
-          (state.get(name(s))?.count || 0) < 8,
-      )
-      .sort(
-        (a, b) =>
-          (state.get(name(a))?.next || 0) - (state.get(name(b))?.next || 0),
-      );
+      .map((scope) => {
+        const { next = 0, count = 0, fp, seen } = state.get(name(scope)) || {};
+        const age = now - seen;
+        return {
+          scope,
+          next,
+          count,
+          pair: Boolean(fp && age >= minute && age <= observationWindow(m)),
+        };
+      })
+      .filter(({ next, count }) => next <= now && count < 8)
+      .sort((a, b) => Number(b.pair) - Number(a.pair) || a.next - b.next);
     if (!due.length) return;
     try {
-      return await this.tick(due[0]);
+      return await this.tick(due[0].scope);
     } catch (e) {
       return { status: e.code || "REVIEW_HELD" };
     }
@@ -461,6 +490,10 @@ class IndependentDispatch {
     if (!lease) return { status: "NOT_DUE" };
     const initial = await tx((c) => this.context(c, s));
     const { p } = initial;
+    // Keep the limited own-listing watch after a verified child: the old
+    // provider request can still land later. A watch never authorizes a send.
+    if (!initial.last && !this.isRepair(initial))
+      return { status: "RECOVERY_FLOOR_ONLY" };
     const hb = s.marketplace === HB;
     const listing = hb
       ? await this.hepsiburada.readListingForPrice({
@@ -472,6 +505,11 @@ class IndependentDispatch {
     hold(
       hb
         ? matchesOwnListing(p, listing) &&
+            !(
+              p.listing_id &&
+              listing.listingId &&
+              p.listing_id !== listing.listingId
+            ) &&
             [listing?.merchantId, listing?.sellerId].every(
               (x) => x == null || x === s.merchant,
             )
@@ -490,13 +528,14 @@ class IndependentDispatch {
       listing?.archived !== true &&
         listing?.approved !== false &&
         listing?.onSale !== false &&
+        listing?.isSalable !== false &&
         (!hb ? listing.quantity > 0 : listing.availableStock > 0) &&
         observed > 0 &&
         Number.isFinite(observed),
       "LISTING_INVALID",
     );
     const quote =
-      hb && eq(observed, p.my_price) && initial.v.action !== "KORU"
+      hb && eq(observed, p.my_price) && this.isRepair(initial)
         ? await this.hepsiburada.readCommissionForPrice({
             merchantSku: p.merchant_sku,
             hbSku: p.hb_sku,
@@ -534,22 +573,13 @@ class IndependentDispatch {
       this.checkTarget(s, data, quote);
       if (
         z.fp !== fp ||
-        this.now() - z.seen > (s.marketplace === HB ? 20 : 5) * minute ||
+        this.now() - z.seen > observationWindow(s.marketplace) ||
         this.now() - z.seen < minute
       ) {
         await this.save(c, s, { ...z, fp, seen: this.now() });
         return { status: "OBSERVE_AGAIN" };
       }
-      if (v.action === "FIYAT_ARTIR" && +p.rank === 1)
-        hold(
-          !(await this.actions.findPendingIncreaseProbe(
-            p.barcode,
-            s.marketplace,
-            c,
-          )),
-          "PROBE_PENDING",
-        );
-      const intent = digest(["R4C_1", name(s), last, fp]);
+      const intent = digest(["R4C_1", "MIN_FIYATA_TOPARLA", name(s), last, fp]);
       const input = this.repricer.generationInput(
         v,
         s.marketplace,

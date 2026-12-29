@@ -218,6 +218,15 @@ class ActionService {
             409,
             "INVALID_ACTION_STATE",
           );
+        if (
+          locked.safety_checks?.independent &&
+          (actor !== "system" || !this.repricer.independent)
+        )
+          throw new AppError(
+            "Otomatik işlem sahibi gerekli",
+            409,
+            "REVIEW_OWNER",
+          );
         await this.assertPilotApproval(locked, client);
         await this.assertApprovalEconomy(locked, client);
         const updated = await this.actions.updateStatus(
@@ -288,6 +297,12 @@ class ActionService {
           "INVALID_ACTION_STATE",
         );
       for (const action of locked) {
+        if (action.safety_checks?.independent)
+          throw new AppError(
+            "Bağımsız taban kararı toplu onaya kapalı",
+            409,
+            "REVIEW_OWNER",
+          );
         await this.assertPilotApproval(action, client);
         await this.assertApprovalEconomy(action, client);
       }
@@ -333,6 +348,12 @@ class ActionService {
           "INVALID_ACTION_STATE",
         );
       await this.assertPilotApproval(action, client);
+      if (action.safety_checks?.independent)
+        throw new AppError(
+          "Bağımsız taban kararının fiyatı düzenlenemez",
+          409,
+          "REVIEW_OWNER",
+        );
       if (action.safety_checks?.hbPilot || action.safety_checks?.hbCash)
         throw new AppError(
           "Pilot hedefi düzenlemek için yeni preview gerekli",

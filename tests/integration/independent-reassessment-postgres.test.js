@@ -266,15 +266,18 @@ test(
     assert.equal((await worker().tick(s)).reason, "NO_INDEPENDENT_DECISION");
     state.required = 50;
     advance();
+    assert.equal((await worker().tick(s)).reason, "NO_INDEPENDENT_DECISION");
+    state.target = 610;
+    advance();
     assert.equal((await worker().tick(s)).reason, "OBSERVE_AGAIN");
     state.ownPrice = 820;
     state.target = 700;
     advance();
-    assert.equal((await worker().tick(s)).reason, "OBSERVE_AGAIN");
+    assert.equal((await worker().tick(s)).reason, "NO_INDEPENDENT_DECISION");
     advance();
     const next = await worker().tick(s);
-    assert.equal(next.intent.kind, "FIYAT_DUSUR");
-    assert.equal(next.intent.target, 700);
+    assert.ok(!next.intent);
+    assert.equal(next.reason, "OBSERVATION_BUDGET");
     assert.equal(
       (await worker().tick({ ...s, actionId: 43 })).reason,
       "OTHER_UNKNOWN",
@@ -282,7 +285,7 @@ test(
   },
 );
 test(
-  "new economic opportunities, distinct scope, stale target and read budget",
+  "floor-only scope blocks acquisition, rank one and profit even with fresh competition",
   pg,
   async (t) => {
     const { s, state, advance, worker } = await setup(t);
@@ -297,10 +300,13 @@ test(
       await worker().tick(x);
       advance();
       const pending = await worker().tick(x);
-      assert.equal(pending.intent.target, target);
+      assert.equal(pending.reason, "NO_INDEPENDENT_DECISION");
+      assert.ok(!pending.intent);
       assert.equal(pending.history, "UNKNOWN");
     }
+    // A new floor decision may legitimately equal the old request.
     state.historicalTarget = 650;
+    state.minimum = 650;
     assert.equal((await worker().tick(s)).reason, "OBSERVE_AGAIN");
     advance();
     assert.equal((await worker().tick(s)).intent.target, 650);

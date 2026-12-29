@@ -1,3 +1,4 @@
+const { exactFloorRepair } = require("../domain/recovery-floor");
 const { createHash } = require("node:crypto");
 const { toMoneyMinor } = require("../domain/pricing");
 
@@ -161,6 +162,10 @@ async function reviewFloor({
   if (!Number.isFinite(v.minPrice) || v.minPrice <= 0)
     return hold("ECONOMICS_UNVERIFIED");
   const below = o.price < v.minPrice;
+  const scalar = Math.max(+x.min_price, +(x.settings.minimum_price ?? 0));
+  const exact =
+    exactFloorRepair(v.action, o.price, v.proposedPrice, scalar) &&
+    toMoneyMinor(v.minPrice) === toMoneyMinor(scalar);
   const repeat =
     previous?.scope === scope &&
     previous.fingerprint === fingerprint &&
@@ -179,8 +184,7 @@ async function reviewFloor({
     return hold("UNRESOLVED_POST", {
       // Advisory only. A new observation cannot fence a late provider write.
       floorDeficitOnly:
-        below &&
-        v.action === "MIN_FIYATA_TOPARLA" &&
+        exact &&
         v.openAction?.id === String(actionId) &&
         v.openAction.status === "SENDING" &&
         v.blockedReasons?.length === 1 &&
@@ -198,7 +202,9 @@ async function reviewFloor({
         v.safetyChecks?.safe === true &&
         v.blockedReasons?.length === 1 &&
         v.blockedReasons[0] === "OPEN_ACTION_EXISTS" &&
-        v.action !== "KORU"
+        exact &&
+        v.expectedProfit >=
+          Math.max(+x.target_profit, +x.settings.minimum_profit_tl || 0)
           ? {
               kind: v.action,
               from: o.price,
