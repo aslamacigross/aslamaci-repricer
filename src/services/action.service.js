@@ -196,9 +196,12 @@ class ActionService {
         "INVALID_ACTION_STATE",
       );
     await this.assertPilotApproval(action);
+    if (action.safety_checks?.independent && actor !== "system")
+      throw new AppError("Otomatik işlem sahibi gerekli", 409, "REVIEW_OWNER");
     if (
       action.safety_checks?.hbPilot ||
       action.safety_checks?.hbCash ||
+      action.safety_checks?.independent ||
       action.safety_checks?.economicFingerprint ||
       ["TRENDYOL", "HEPSIBURADA"].includes(action.marketplace)
     ) {
@@ -582,12 +585,28 @@ class ActionService {
           actor,
           client,
         });
-      const open = await this.actions.findOpen(
-        locked.barcode,
-        client,
-        id,
-        locked.marketplace,
-      );
+      if (locked.safety_checks?.independent) {
+        if (
+          !this.repricer.independent ||
+          !this.dispatchGate ||
+          actor !== "system" ||
+          (locked.marketplace === "HEPSIBURADA" && !this.uploadBackpressure)
+        )
+          throw new AppError(
+            "Bağımsız karar yetkisiz",
+            409,
+            "REVIEW_NOT_ACTIVE",
+          );
+        await this.repricer.independent.assertChild(client, locked);
+      }
+      const open = locked.safety_checks?.independent
+        ? null
+        : await this.actions.findOpen(
+            locked.barcode,
+            client,
+            id,
+            locked.marketplace,
+          );
       if (open)
         throw new AppError(
           "Ürün için başka açık aksiyon var",
@@ -696,11 +715,24 @@ class ActionService {
       const marketProduct = await this.trendyol.getProductByBarcode(
         locked.barcode,
       );
-      if (!marketProduct)
+      if (
+        !marketProduct ||
+        (locked.safety_checks?.independent &&
+          String(marketProduct.barcode) !== locked.barcode)
+      )
         throw new AppError(
           "Ürün Trendyol'da bulunamadı; fiyat gönderimi durduruldu",
           409,
           "MARKET_PRODUCT_NOT_FOUND",
+        );
+      if (
+        locked.safety_checks?.ownFloor &&
+        String(marketProduct.barcode) !== String(locked.barcode)
+      )
+        throw new AppError(
+          "Toparlama için kendi ilan kimliği doğrulanamadı",
+          409,
+          "MARKET_IDENTITY_MISMATCH",
         );
       const marketPrice = roundMoney(marketProduct.salePrice);
       await this.actions.recordMarketPreflight(id, marketPrice, locked);
@@ -750,15 +782,18 @@ class ActionService {
             { dryRun: false, ...(permit && { dispatchPermit: permit }) },
           );
         },
-        (client) =>
-          assertOrdinaryDispatchSnapshot({
+        async (client) => {
+          await assertOrdinaryDispatchSnapshot({
             action: locked,
             expected: preparation.expectedDispatch,
             products: this.products,
             repricer: this.repricer,
             requireClaim: Boolean(this.dispatchGate),
             client,
-          }),
+          });
+          if (locked.safety_checks?.independent)
+            await this.repricer.independent.assertChild(client, locked, true);
+        },
       );
       batchId = response.batchRequestId || response.batchId || null;
       if (!batchId)

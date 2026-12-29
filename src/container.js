@@ -220,6 +220,17 @@ function createContainer(overrides = {}) {
       repricer,
       hbFloorRecovery: repricer.hbFloorRecovery,
     });
+  if (env.independentReviewScopes?.length) {
+    const { IndependentDispatch } = require("./services/independent-dispatch");
+    repricer.independent = new IndependentDispatch({
+      actions,
+      repricer,
+      gate: dispatchGate,
+      audit,
+      trendyol,
+      hepsiburada,
+    });
+  }
   const learning =
     overrides.learning || new LearningService({ actions, sync, audit });
   const hepsiburadaLearning =
@@ -413,6 +424,8 @@ function createContainer(overrides = {}) {
     const verification = await learning.verifyPendingActions();
     if (await dispatchGate.isPaused())
       return { metadata: { priceDispatchPaused: true, verification } };
+    if (!global.dryRun && global.repricerEnabled)
+      await repricer.independent?.run("TRENDYOL");
     const openAutomationActions =
       global.dryRun || !global.repricerEnabled
         ? []

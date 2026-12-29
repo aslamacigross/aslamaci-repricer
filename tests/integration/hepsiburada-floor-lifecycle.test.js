@@ -609,11 +609,14 @@ test("decision write failure rolls back action creation and leaves other data in
   assert.deepEqual(await snapshot(), before);
   assert.equal(posted, 0);
 });
-test("default off returns original BUYBOX_MISSING with no evidence reads", async () => {
+test("disabled pilot retains no authority, ordinary AUTO floor uses no additional evidence reads", async () => {
   floor.enabled = false;
   queries = [];
   const r = (await repricer.preview("FLOOR", "HEPSIBURADA"))[0];
-  assert.deepEqual(r.blockedReasons, ["BUYBOX_MISSING"]);
+  assert.deepEqual(r.blockedReasons, []);
+  assert.ok(r.safetyChecks.ownFloor);
+  assert.equal(r.action, "MIN_FIYATA_TOPARLA");
+  assert.equal(r.proposedPrice, r.minPrice);
   assert.equal(r.safetyChecks.hbFloorRecovery, undefined);
   assert.equal(
     queries.some(

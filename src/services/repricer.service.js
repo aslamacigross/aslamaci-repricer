@@ -3,7 +3,11 @@ const { tariffSQL } = require("../domain/candidate-economics");
 const { blockedGratisCostSql } = require("../domain/gratis-purchasing");
 const { HepsiburadaPilotPolicy } = require("../domain/hepsiburada-pilot");
 const crypto = require("crypto");
-const { proposePrice, safetyCheck } = require("../domain/repricer");
+const {
+  proposePrice,
+  safetyCheck,
+  buyboxState,
+} = require("../domain/repricer");
 const { calculateNetProfit, calculateNetMargin } = require("../domain/pricing");
 const { roundMoney, parseBoolean } = require("../utils/numbers");
 const { env } = require("../config/env");
@@ -167,7 +171,11 @@ class RepricerService {
           parseBoolean(global.unlimitedIncrease) ||
           parseBoolean(product.unlimited_increase),
       };
-      let proposal = proposePrice(product, settings);
+      const { missing, stale } = buyboxState(product, global);
+      let proposal = proposePrice(
+        missing || stale ? { ...product, rank: null } : product,
+        settings,
+      );
       const today = stats
         ? stats.get(product.barcode)
         : await this.actions.todayStats(
@@ -176,6 +184,11 @@ class RepricerService {
             queryable,
           );
       let safety = safetyCheck({
+        // The separate HB pilot and CASH flows retain their own verification.
+        allowOwnFloor:
+          normalizedMarketplace === "TRENDYOL" ||
+          (!this.hbFloorRecovery?.enabled &&
+            (this.hbCashEconomy?.policy?.().mode ?? "OFF") === "OFF"),
         product,
         settings,
         global,
@@ -308,6 +321,32 @@ class RepricerService {
     });
   }
 
+  generationInput(preview, normalizedMarketplace, source, key) {
+    return {
+      marketplace: normalizedMarketplace,
+      barcode: preview.barcode,
+      product_name: preview.productName,
+      old_price: preview.oldPrice,
+      proposed_price: preview.proposedPrice,
+      action: preview.action,
+      strategy: preview.strategy,
+      reason: preview.reason,
+      status: "PENDING",
+      source,
+      idempotency_key: key,
+      min_price: preview.minPrice,
+      buybox_before: preview.buyboxPrice,
+      rank_before: preview.rank,
+      target_rank: preview.targetRank,
+      second_price: preview.secondPrice,
+      third_price: preview.thirdPrice,
+      expected_profit: preview.expectedProfit,
+      expected_margin: preview.expectedMargin,
+      net_profit_before: preview.netProfitBefore,
+      safety_checks: preview.safetyChecks,
+      expires_at: preview.expiresAt,
+    };
+  }
   async generate({ barcode, source = "WEB", marketplace = "TRENDYOL" } = {}) {
     const normalizedMarketplace = this.ensureSupportedMarketplace(marketplace);
     const previews = await this.preview(barcode, normalizedMarketplace);
@@ -374,30 +413,12 @@ class RepricerService {
             `${normalizedMarketplace}:${preview.barcode}:${preview.oldPrice}:${preview.proposedPrice}:${preview.buyboxPrice}:${validityBucket}${preview.safetyChecks.hbPilot ? `:${preview.safetyChecks.hbPilot.revision}` : ""}${preview.safetyChecks.hbFloorRecovery ? `:${preview.safetyChecks.hbFloorRecovery.fingerprint}` : ""}`,
           )
           .digest("hex");
-        const input = {
-          marketplace: normalizedMarketplace,
-          barcode: preview.barcode,
-          product_name: preview.productName,
-          old_price: preview.oldPrice,
-          proposed_price: preview.proposedPrice,
-          action: preview.action,
-          strategy: preview.strategy,
-          reason: preview.reason,
-          status: "PENDING",
+        const input = this.generationInput(
+          preview,
+          normalizedMarketplace,
           source,
-          idempotency_key: key,
-          min_price: preview.minPrice,
-          buybox_before: preview.buyboxPrice,
-          rank_before: preview.rank,
-          target_rank: preview.targetRank,
-          second_price: preview.secondPrice,
-          third_price: preview.thirdPrice,
-          expected_profit: preview.expectedProfit,
-          expected_margin: preview.expectedMargin,
-          net_profit_before: preview.netProfitBefore,
-          safety_checks: preview.safetyChecks,
-          expires_at: preview.expiresAt,
-        };
+          key,
+        );
         const action =
           preview.safetyChecks.hbPilot || preview.safetyChecks.hbCash
             ? await this.createFloorAction(input, preview)

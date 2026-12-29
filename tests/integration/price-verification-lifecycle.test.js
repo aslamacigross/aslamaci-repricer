@@ -70,10 +70,13 @@ test.after(async () => raw?.end());
 test.beforeEach(async () => {
   await db.query(`TRUNCATE price_war_log,products,product_settings,repricer_actions,repricer_learning RESTART IDENTITY CASCADE;
     DELETE FROM system_settings;
+    DELETE FROM product_cost_mappings WHERE barcode='VERIFY' AND cost_item_code='RC';
+    DELETE FROM packaging_rules WHERE id IN (80001,80002);
     DELETE FROM shipping_costs;
     INSERT INTO system_settings(key,value) VALUES('default_carrier','"VERIFY-CARRIER"');
     INSERT INTO shipping_costs(marketplace,carrier,desi_kg,cost_ex_vat,cost_inc_vat) VALUES
       ('TRENDYOL','VERIFY-CARRIER',1,118.30,141.96),('HEPSIBURADA','VERIFY-CARRIER',1,118.30,141.96);
+
     INSERT INTO system_settings(key,value) VALUES('global_dry_run','false'),('global_repricer_enabled','true'),
     ('global_max_price_change_pct','0'),('global_unlimited_increase','true');`);
   for (const marketplace of ["TRENDYOL", "HEPSIBURADA"]) {
@@ -127,7 +130,7 @@ test.beforeEach(async () => {
       return ty.missing
         ? null
         : {
-            barcode: "VERIFY",
+            barcode: ty.wrongIdentity ? "OTHER" : "VERIFY",
             salePrice: ty.price,
             listPrice: ty.price,
             quantity: 10,
@@ -257,6 +260,149 @@ async function generate(marketplace, future = false) {
     });
   } finally {
     Date.now = realNow;
+  }
+}
+async function floorSetup(m, price = 498.99) {
+  await db.query(
+    "UPDATE shipping_costs SET cost_inc_vat=47.18 WHERE marketplace=$1",
+    [m],
+  );
+  await db.query(
+    `UPDATE products SET my_price=$2,min_price=580.89,calculated_min_price=580.89,
+    calculated_product_cost=300,calculated_shipping_cost=47.18,packaging_cost=25,service_fee=10,
+    target_profit=80,rank=NULL,buybox_price=NULL,buybox_updated_at=NULL
+    WHERE marketplace=$1`,
+    [m, price],
+  );
+  provider[m].price = price;
+}
+for (const m of ["TRENDYOL", "HEPSIBURADA"]) {
+  for (const revised of [1100, 960, 900]) {
+    test(
+      m + ": authorized 981 must not survive a minimum revision to " + revised,
+      async () => {
+        await db.query(
+          "UPDATE products SET min_price=981 WHERE marketplace=$1",
+          [m],
+        );
+        const {
+          items: [action],
+        } = await generate(m);
+        assert.equal(+action.proposed_price, 981);
+        await approval.approve(action.id, "old-economics");
+        await db.query(
+          "UPDATE products SET min_price=$2 WHERE marketplace=$1",
+          [m, revised],
+        );
+        await assert.rejects(
+          executors[m].apply(action.id, "worker"),
+          (e) => /STALE_PREVIEW/.test(e.message) || e.code === "STALE_PREVIEW",
+        );
+        assert.equal(posts[m], 0);
+      },
+    );
+  }
+}
+
+for (const m of ["TRENDYOL", "HEPSIBURADA"]) {
+  test(
+    m +
+      ": own listing and exact floor suffice without competitor data, also for a cent",
+    async () => {
+      await floorSetup(m);
+      const [v] = await repricer.preview(["VERIFY"], m, db, {
+        showExecutionBlockers: true,
+      });
+      assert.equal(v.proposedPrice, 580.89);
+      assert.equal(v.action, "MIN_FIYATA_TOPARLA");
+      assert.deepEqual(v.blockedReasons, []);
+      assert.ok(v.safetyChecks.ownFloor);
+      await floorSetup(m, 580.88);
+      assert.equal(
+        (await repricer.preview(["VERIFY"], m))[0].safetyChecks.safe,
+        true,
+      );
+      await floorSetup(m);
+      const first = await submitted(m);
+      assert.equal(+first.proposed_price, 580.89);
+      assert.equal(first.status, "AWAITING_RESULT");
+      assert.equal((await generate(m, true)).created, 0);
+      assert.equal(posts[m], 1);
+    },
+  );
+  test(
+    m +
+      ": missing competitor never drives a probe, decrease, MANUAL or incomplete floor",
+    async () => {
+      for (const price of [650, 580.89]) {
+        await floorSetup(m, price);
+        await db.query(
+          "UPDATE products SET rank=1,second_price=900 WHERE marketplace=$1",
+          [m],
+        );
+        const [v] = await repricer.preview(["VERIFY"], m);
+        assert.equal(v.action, "KORU");
+        assert.equal((await generate(m)).created, 0);
+      }
+      for (const set of [
+        "my_price=0",
+        "calculated_product_cost=NULL,data_complete=false",
+        "commission_rate=0",
+        "target_profit=300",
+        "calculated_shipping_cost=0",
+        "auto_update=false",
+      ]) {
+        await floorSetup(m);
+        await db.query(
+          "UPDATE products SET auto_update=true,commission_rate=17,data_complete=true WHERE marketplace=$1",
+          [m],
+        );
+        await db.query("UPDATE products SET " + set + " WHERE marketplace=$1", [
+          m,
+        ]);
+        assert.equal((await generate(m)).created, 0, set);
+      }
+      await db.query(
+        "UPDATE products SET auto_update=true WHERE marketplace=$1",
+        [m],
+      );
+      await db.query(
+        "UPDATE product_settings SET mode='MANUAL' WHERE marketplace=$1",
+        [m],
+      );
+      assert.equal((await generate(m)).created, 0);
+      assert.equal(posts[m], 0);
+    },
+  );
+  for (const drift of ["identity", "listing", "cost", "minimum", "policy"]) {
+    test(
+      m + ": isolated floor cannot submit after " + drift + " drift",
+      async () => {
+        await floorSetup(m);
+        const x = (await generate(m)).items[0];
+        await approval.approve(x.id, "isolated-test");
+        if (drift === "identity") provider[m].wrongIdentity = true;
+        if (drift === "listing") provider[m].price = 650;
+        if (drift === "cost")
+          provider[m].onRead = () =>
+            db.query(
+              "UPDATE products SET calculated_product_cost=420 WHERE marketplace=$1",
+              [m],
+            );
+        if (drift === "minimum")
+          await db.query(
+            "UPDATE products SET min_price=625 WHERE marketplace=$1",
+            [m],
+          );
+        if (drift === "policy")
+          await db.query(
+            "UPDATE product_settings SET mode='MANUAL' WHERE marketplace=$1",
+            [m],
+          );
+        await assert.rejects(() => executors[m].apply(x.id, "isolated-test"));
+        assert.equal(posts[m], 0);
+      },
+    );
   }
 }
 for (const m of ["TRENDYOL", "HEPSIBURADA"]) {
@@ -1775,6 +1921,7 @@ async function driftFixture(marketplace) {
     "UPDATE product_settings SET minimum_profit_tl=10 WHERE marketplace=$1",
     [marketplace],
   );
+
   await db.query(
     `UPDATE products SET my_price=100,list_price=100,min_price=105,
     calculated_product_cost=20,calculated_shipping_cost=10,
@@ -1981,12 +2128,10 @@ for (const marketplace of ["TRENDYOL", "HEPSIBURADA"]) {
       ),
       90,
     );
-    assert.equal((await generate(marketplace)).created, 0);
-    await db.query(
-      "UPDATE products SET buybox_price=90,buybox_updated_at=NOW() WHERE marketplace=$1",
-      [marketplace],
-    );
+    // R4B invalidates competitor data. The new, separately approved action
+    // may now reach the floor without waiting for a Buybox refresh.
     const next = (await generate(marketplace)).items[0];
+    assert.ok(next.safety_checks.ownFloor);
     assert.equal(Number(next.old_price), 90);
     assert.equal(Number(next.proposed_price), 105);
     assert.equal(next.approved_by, null);
@@ -2005,6 +2150,325 @@ for (const marketplace of ["TRENDYOL", "HEPSIBURADA"]) {
     assert.equal(recomputes, 1);
   });
 }
+
+const {
+  IndependentDispatch,
+} = require("../../src/services/independent-dispatch");
+async function recoverySetup(m = "TRENDYOL", historical = 550) {
+  await gate.setClosed(false);
+  await db.query(`DELETE FROM shipping_costs; DELETE FROM shipping_barems;
+ DELETE FROM product_cost_mappings WHERE barcode='VERIFY';
+ DELETE FROM packaging_rules WHERE id IN (80001,80002);
+ UPDATE system_settings SET value='"SAFE"' WHERE key='default_carrier';
+ INSERT INTO shipping_costs(marketplace,carrier,desi_kg,cost_ex_vat,cost_inc_vat)
+ VALUES('TRENDYOL','SAFE',1,40,48),('HEPSIBURADA','SAFE',1,40,48);
+ INSERT INTO cost_items(item_code,item_name,unit_cost,unit_desi) VALUES('RC','fixture',340,1) ON CONFLICT(item_code) DO UPDATE SET unit_cost=340, unit_desi=1;
+ UPDATE products SET my_price=550,commission_rate=17,min_price=600,calculated_min_price=600,calculated_product_cost=340,calculated_shipping_cost=48,calculated_net_profit=35,buybox_price=587,second_price=590,rank=2,buybox_updated_at=now();`);
+  await db.query(
+    "insert into product_cost_mappings(marketplace,barcode,cost_item_code,quantity) values($1,'VERIFY','RC',1) ON CONFLICT DO NOTHING",
+    [m],
+  );
+  const old = (
+    await db.query(
+      "insert into repricer_actions(marketplace,barcode,old_price,proposed_price,status,source,action,idempotency_key) values($1,'VERIFY',680,$2,'SENDING','AUTO','FIYAT_DUSUR','legacy') returning *",
+      [m, historical],
+    )
+  ).rows[0];
+  const scope = {
+    marketplace: m,
+    merchant: "test",
+    barcode: "VERIFY",
+    actionId: +old.id,
+    version: "R4C_1",
+    closedHandler: true,
+    rollbackOwnerClear: true,
+    drainedWorkerEvidence: "removed",
+    netListingConfirmed: true,
+  };
+  let clock = realNow();
+  const config = () => ({
+    independentReviewScopes: [scope],
+    trendyolSupplierId: "test",
+    hepsiburadaMerchantId: "test",
+  });
+  const create = () =>
+    new IndependentDispatch({
+      actions,
+      repricer,
+      gate,
+      audit: approval.audit,
+      trendyol: approval.trendyol,
+      hepsiburada: executors.HEPSIBURADA.hepsiburada,
+      config,
+      now: () => clock,
+    });
+  repricer.independent = create();
+  provider[m].price = 550;
+  const tick = () => repricer.independent.run(m);
+  const advance = () => (clock += 60000);
+  const generateNew = async () => {
+    const r = await tick();
+    assert.equal(r.status, "OBSERVE_AGAIN");
+    advance();
+    const action = await tick();
+    assert.equal(action.status, "CREATED");
+    await approval.approve(action.id, "system");
+    return action.id;
+  };
+  return { scope, advance, tick, old, create, generateNew };
+}
+for (const missing of [true, false])
+  test(`R4C: restart, late 550 after verified 600, second independent 600, missing Buybox=${missing}`, async () => {
+    const m = "TRENDYOL";
+    const { advance, tick, old, create, generateNew } = await recoverySetup();
+    if (missing)
+      await db.query(
+        "UPDATE products SET rank=NULL,buybox_price=NULL,buybox_updated_at=NULL WHERE marketplace='TRENDYOL'",
+      );
+    const id = await generateNew();
+    await approval.apply(id, "system");
+    assert.equal(posts[m], 1);
+    assert.equal((await actions.get(id)).status, "AWAITING_RESULT");
+    provider[m].status = "SUCCESS";
+    provider[m].price = 600;
+    await learning[m].verifyPendingActions(id);
+    assert.equal((await actions.get(id)).status, "SUCCESS");
+    repricer.independent = create();
+    provider[m].price = 550;
+    const {
+      CostEngineService,
+    } = require("../../src/services/cost-engine.service");
+    actions.costEngine = new CostEngineService(db);
+    await db.query(`INSERT INTO packaging_rules(id,marketplace,rule_scope,match_value,packaging_cost,min_desi,max_desi,active)
+       VALUES (80001,'TRENDYOL','BARCODE','VERIFY',25,0,10,true) ON CONFLICT (id) DO NOTHING;
+       UPDATE products SET target_profit=71.81 WHERE marketplace='TRENDYOL'`);
+    advance();
+    assert.equal((await tick()).status, "REASSESS_OWN_PRICE");
+    assert.equal((await products.get("VERIFY", m)).buybox_updated_at, null);
+    assert.equal(+(await products.get("VERIFY", m)).min_price, 600);
+    if (!missing)
+      await db.query(
+        "update products set buybox_updated_at=now() where marketplace='TRENDYOL'",
+      );
+    advance();
+    const second = await generateNew();
+    assert.notEqual(id, second);
+    assert.notEqual(
+      (await actions.get(id)).idempotency_key,
+      (await actions.get(second)).idempotency_key,
+    );
+    await approval.apply(second, "system");
+    assert.equal(posts[m], 2);
+    assert.equal(+(await actions.get(second)).proposed_price, 600);
+    provider[m].status = "SUCCESS";
+    provider[m].price = 600;
+    await learning[m].verifyPendingActions(second);
+    assert.equal((await actions.get(second)).status, "SUCCESS");
+    assert.deepEqual(
+      (await db.query("select * from repricer_actions where id=$1", [old.id]))
+        .rows[0],
+      old,
+    );
+  });
+test("R4C: same target, concurrent workers and restart cannot mint two children", async () => {
+  const { tick, old, advance, create, scope } = await recoverySetup(
+    "TRENDYOL",
+    600,
+  );
+  // Exercise the actual lease CAS even if a faster worker already moved next_due.
+  const race = () => Promise.all([create().tick(scope), create().tick(scope)]);
+  assert.deepEqual((await race()).map((x) => x.status).sort(), [
+    "NOT_DUE",
+    "OBSERVE_AGAIN",
+  ]);
+  advance();
+  const [id] = (await race()).filter((x) => x.id).map((x) => x.id);
+  assert.ok(id);
+  await approval.approve(id, "system");
+  provider.TRENDYOL.postError = true;
+  await assert.rejects(approval.apply(id, "system"));
+  assert.equal(posts.TRENDYOL, 1);
+  advance();
+  assert.equal((await tick()).status, "OTHER_OWNER_OR_DEBT");
+  assert.equal((await actions.get(old.id)).status, "SENDING");
+  assert.equal((await actions.get(id)).status, "SENDING");
+});
+for (const [name, sql] of Object.entries({
+  lateReceipt:
+    "update repricer_actions set batch_id='late' where status='SENDING'",
+  auditDebt:
+    "update repricer_actions set api_response='{\"auditPending\":true}' where status='SENDING'",
+  cost: "update cost_items set unit_cost=999 where item_code='RC'",
+  manual: "update product_settings set mode='MANUAL'",
+  profit: "update product_settings set minimum_profit_tl=300",
+}))
+  test(
+    "R4C: final authorization rejects " + name + " during provider GET",
+    async () => {
+      const { generateNew } = await recoverySetup();
+      const id = await generateNew();
+      provider.TRENDYOL.onRead = () => db.query(sql);
+      await assert.rejects(approval.apply(id, "system"));
+      assert.equal(posts.TRENDYOL, 0);
+    },
+  );
+test("R4C: closed gate, exhausted observation budget and no scope cannot post", async () => {
+  const { tick, advance, scope } = await recoverySetup();
+  await gate.setClosed(true);
+  for (let i = 0; i < 8; i++) {
+    assert.equal((await tick()).status, "DISPATCH_BUSY");
+    advance();
+  }
+  await gate.setClosed(false);
+  assert.equal(await tick(), undefined);
+  scope.closedHandler = false;
+  assert.equal(await tick(), undefined);
+  assert.equal(posts.TRENDYOL, 0);
+});
+test("R4C: HB current SKU quote covers a different target. R4A 429 creates no third intent", async () => {
+  const m = "HEPSIBURADA";
+  const { tick, advance, generateNew } = await recoverySetup(m);
+  const executor = executors[m];
+  executor.uploadBackpressure = new HepsiburadaUploadBackpressure(
+    actions.withTransaction,
+    "isolated",
+  );
+  await db.query(
+    "UPDATE products SET rank=NULL,buybox_price=NULL,buybox_updated_at=NULL WHERE marketplace='HEPSIBURADA'",
+  );
+  let quotedPrice = 549;
+  executor.hepsiburada.readCommissionForPrice = async () => ({
+    merchantId: "test",
+    merchantSku: "VERIFY",
+    hbSku: "HB-VERIFY",
+    rate: 17,
+    quotedPrice,
+    source: "HEPSIBURADA_COMMISSION_API",
+    requestScope: "AUTHENTICATED_MERCHANT_GET",
+    checkedAt: new Date(repricer.independent.now()).toISOString(),
+    vatBasis: "EXCLUDED",
+  });
+  assert.equal((await tick()).status, "SKU_RATE_UNVERIFIED");
+  advance();
+  quotedPrice = 550;
+  const id = await generateNew();
+  provider[m].postError = Object.assign(new Error("mock 429"), {
+    status: 429,
+    code: "HTTP_429",
+    retryAfterMs: 180000,
+  });
+  await assert.rejects(executor.apply(id, "system"));
+  assert.equal(posts[m], 1);
+  assert.equal((await actions.get(id)).status, "SENDING");
+  advance();
+  assert.equal((await tick()).status, "OTHER_OWNER_OR_DEBT");
+  await assert.rejects(
+    actions.withTransaction((c) => executor.uploadBackpressure.reserve(c)),
+    { code: "HB_UPLOAD_CAPACITY_DEFERRED" },
+  );
+});
+
+test("R4C: Harras 8695632365478 reference cost 225 × 4, ordinary PG queue and no historical replay", async () => {
+  const m = "TRENDYOL";
+  const { old, advance, tick } = await recoverySetup(m, 1055.05);
+  const {
+    CostEngineService,
+  } = require("../../src/services/cost-engine.service");
+  actions.costEngine = new CostEngineService(db);
+  await db.query(`INSERT INTO packaging_rules(id,marketplace,rule_scope,match_value,packaging_cost,min_desi,max_desi,active)
+ VALUES(80002,'TRENDYOL','BARCODE','VERIFY',5,0,10,true);
+ UPDATE cost_items SET unit_desi=.5,unit_cost=225 WHERE item_code='RC';
+ UPDATE product_cost_mappings SET quantity=4 WHERE marketplace='TRENDYOL' AND barcode='VERIFY';
+ UPDATE shipping_costs SET desi_kg=2,cost_inc_vat=98.34 WHERE marketplace='TRENDYOL';
+ UPDATE products SET my_price=1071.53,commission_rate=13,target_profit=55,service_fee=13,buybox_price=1071.53,rank=1,second_price=1300,third_price=1330 WHERE marketplace='TRENDYOL';
+ UPDATE product_settings SET minimum_profit_tl=55 WHERE marketplace='TRENDYOL'`);
+  provider[m].price = 1071.53;
+  await actions.costEngine.recalculate("VERIFY", db, m);
+  const product = await products.get("VERIFY", m);
+  assert.deepEqual(
+    [
+      +product.calculated_product_cost,
+      +product.min_price,
+      +product.calculated_net_profit,
+    ],
+    [900, 1231.42, -84.11],
+  );
+  assert.equal((await tick()).status, "OBSERVE_AGAIN");
+  advance();
+  const ch = await tick();
+  assert.equal(ch.status, "CREATED");
+  const queue = await actions.openAutomationActions(m);
+  assert.equal(queue.length, 1);
+  assert.equal(queue[0].id, ch.id);
+  assert.equal(+queue[0].proposed_price, 1231.42);
+  assert.notEqual(old.id, ch.id);
+  await approval.approve(ch.id, "system");
+  await approval.apply(ch.id, "system");
+  assert.equal(posts[m], 1);
+  assert.equal((await actions.get(old.id)).status, "SENDING");
+  assert.equal((await actions.get(ch.id)).status, "AWAITING_RESULT");
+});
+
+test("R4C: old expired approvals before UNKNOWN do not starve the owner query or grant replay", async () => {
+  await db.query(`INSERT INTO repricer_actions(marketplace,barcode,old_price,proposed_price,status,source,action,idempotency_key,expires_at)
+    SELECT 'TRENDYOL','VERIFY',650,590,CASE WHEN i%2=0 THEN 'APPROVED' ELSE 'PENDING' END,'AUTO','FIYAT_DUSUR','unused-'||i,now()-interval '1 day' FROM generate_series(1,26)i`);
+  const { old, generateNew } = await recoverySetup();
+  const id = await generateNew();
+  await approval.apply(id, "system");
+  assert.equal(posts.TRENDYOL, 1);
+  assert.equal((await actions.get(old.id)).status, "SENDING");
+  assert.equal(
+    (
+      await db.query(
+        "SELECT count(*)::int AS n FROM repricer_actions WHERE id<$1 AND status IN('PENDING','APPROVED') AND batch_id IS NULL",
+        [old.id],
+      )
+    ).rows[0].n,
+    26,
+  );
+});
+for (const evidence of [
+  "expires_at=NULL",
+  "market_price_checked_at=now()",
+  "batch_id='receipt'",
+  `api_response='{"dispatch":{"outcome":"UNKNOWN"}}'`,
+  `api_response='{"auditPending":true}'`,
+  `api_response='{"hbUploadScope":"reserved"}'`,
+]) {
+  test(
+    "R4C: earlier approval with remaining evidence still fences " + evidence,
+    async () => {
+      await db.query(`INSERT INTO repricer_actions(marketplace,barcode,old_price,proposed_price,status,source,action,idempotency_key,expires_at)
+    VALUES ('TRENDYOL','VERIFY',650,590,'APPROVED','AUTO','FIYAT_DUSUR','unused',now()-interval '1 day')`);
+      await db.query("UPDATE repricer_actions SET " + evidence);
+      const { tick } = await recoverySetup();
+      assert.equal((await tick()).status, "OTHER_OWNER_OR_DEBT");
+      assert.equal(posts.TRENDYOL, 0);
+    },
+  );
+}
+
+test("HB own floor requests exact identity and rejects contradictory merchant even at the expected price", async () => {
+  const m = "HEPSIBURADA";
+  await floorSetup(m);
+  let requested = false;
+  const api = executors[m].hepsiburada;
+  api.priceUploadMerchantScope = () => "production:merchant";
+  api.readListingForPrice = async (input) => {
+    requested = input.requireExact;
+    return {
+      merchantId: "other",
+      merchantSku: "VERIFY",
+      hbSku: "HB-VERIFY",
+      price: 498.99,
+      availableStock: 10,
+    };
+  };
+  await assert.rejects(submitted(m), { code: "MARKET_IDENTITY_MISMATCH" });
+  assert.equal(requested, true);
+  assert.equal(posts[m], 0);
+});
+
 for (const m of ["TRENDYOL", "HEPSIBURADA"]) {
   test(
     m +
@@ -3068,3 +3532,109 @@ test("D1 safe manual proposal cannot replace automatic authority through an unre
       safetyCheck({ ...request, ...change }).failures.includes("NO_SAFE_PRICE"),
     );
 });
+
+// Integration boundary between R4C and the last, serialized dispatch check.
+for (const m of ["TRENDYOL", "HEPSIBURADA"]) {
+  for (const late of ["parent", "child", "policy"])
+    test(
+      "R4C queued gate: " + m + " rechecks " + late + " before submission",
+      async () => {
+        const { old, generateNew } = await recoverySetup(m);
+        const executor = executors[m];
+        if (m === "HEPSIBURADA") {
+          executor.uploadBackpressure = new HepsiburadaUploadBackpressure(
+            actions.withTransaction,
+            "isolated",
+          );
+          executor.hepsiburada.readCommissionForPrice = async () => ({
+            merchantId: "test",
+            merchantSku: "VERIFY",
+            hbSku: "HB-VERIFY",
+            rate: 17,
+            quotedPrice: 550,
+            source: "HEPSIBURADA_COMMISSION_API",
+            requestScope: "AUTHENTICATED_MERCHANT_GET",
+            checkedAt: new Date(repricer.independent.now()).toISOString(),
+            vatBasis: "EXCLUDED",
+          });
+        }
+        const id = await generateNew();
+        let n = 0;
+        executor.dispatchGate = new PriceDispatchGate(db, async (work) => {
+          if (++n === 2) {
+            if (late === "policy") {
+              await db.query(
+                "UPDATE product_settings SET minimum_profit_tl=370 WHERE marketplace=$1 AND barcode='VERIFY'",
+                [m],
+              );
+            } else {
+              await actions.withTransaction((client) =>
+                actions.recordSubmission(
+                  late === "parent" ? old.id : id,
+                  m,
+                  "prior-confirmation",
+                  "prior-owner",
+                  { dispatchReceipt: { outcome: "ACCEPTED" } },
+                  client,
+                ),
+              );
+            }
+          }
+          return actions.withTransaction(work);
+        });
+        await assert.rejects(executor.apply(id, "system"), {
+          code:
+            late === "parent"
+              ? "HISTORY_CHANGED"
+              : late === "child"
+                ? "ACTION_STATE_CHANGED"
+                : "PRICE_EVIDENCE_CHANGED",
+        });
+        assert.ok(n >= 2);
+        assert.equal(posts[m], 0);
+        if (late !== "policy") {
+          const receipt = await actions.get(late === "parent" ? old.id : id);
+          assert.equal(receipt.batch_id, "prior-confirmation");
+          assert.equal(receipt.status, "AWAITING_RESULT");
+        }
+        if (late !== "parent")
+          assert.equal((await actions.get(old.id)).status, "SENDING");
+        assert.deepEqual((await gate.status()).tickets, []);
+      },
+    );
+}
+
+// A review already owns the transaction while checking a rank-one probe.
+// The probe must share the snapshot and must not borrow another connection.
+for (const pending of [false, true])
+  test(
+    "independent rank-one reuses the checked-out client, pending=" + pending,
+    async () => {
+      const { tick, advance } = await recoverySetup();
+      await db.query(
+        "UPDATE products SET my_price=900,calculated_net_profit=320,rank=1,buybox_price=900,second_price=945,third_price=956 WHERE marketplace='TRENDYOL'",
+      );
+      provider.TRENDYOL.price = 900;
+      const first = await tick();
+      assert.equal(first.status, "OBSERVE_AGAIN");
+      advance();
+      if (pending)
+        await db.query(
+          "INSERT INTO repricer_actions(id,marketplace,barcode,old_price,proposed_price,status,source,action,rank_before,idempotency_key) VALUES(0,'TRENDYOL','VERIFY',880,900,'SUCCESS','AUTO','FIYAT_ARTIR',1,'earlier-probe')",
+        );
+      let borrowed = 0;
+      actions.db = {
+        query: (sql, args) => {
+          if (sql.includes("SELECT ra.id,ra.status FROM repricer_actions ra")) {
+            borrowed++;
+            throw new Error("would require another pool client");
+          }
+          return db.query(sql, args);
+        },
+      };
+      const second = await tick();
+      assert.equal(borrowed, 0);
+      assert.equal(second.status, pending ? "PROBE_PENDING" : "CREATED");
+      assert.equal(posts.TRENDYOL, 0);
+    },
+  );

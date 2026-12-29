@@ -177,9 +177,13 @@ class ActionRepository {
     ).rows[0];
   }
 
-  async findPendingIncreaseProbe(barcode, marketplace = "TRENDYOL") {
+  async findPendingIncreaseProbe(
+    barcode,
+    marketplace = "TRENDYOL",
+    client = this.db,
+  ) {
     return (
-      await this.db.query(
+      await client.query(
         `SELECT ra.id,ra.status FROM repricer_actions ra
          WHERE ra.marketplace=$1 AND ra.barcode=$2
            ${PENDING_INCREASE}

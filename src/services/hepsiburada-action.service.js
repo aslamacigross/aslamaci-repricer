@@ -531,12 +531,28 @@ class HepsiburadaActionService {
           409,
           "HB_FLOOR_ACTION_UNVERIFIED",
         );
-      const open = await this.actions.findOpen(
-        locked.barcode,
-        client,
-        id,
-        "HEPSIBURADA",
-      );
+      if (locked.safety_checks?.independent) {
+        if (
+          !this.repricer.independent ||
+          !this.dispatchGate ||
+          actor !== "system" ||
+          (locked.marketplace === "HEPSIBURADA" && !this.uploadBackpressure)
+        )
+          throw new AppError(
+            "Bağımsız karar yetkisiz",
+            409,
+            "REVIEW_NOT_ACTIVE",
+          );
+        await this.repricer.independent.assertChild(client, locked);
+      }
+      const open = locked.safety_checks?.independent
+        ? null
+        : await this.actions.findOpen(
+            locked.barcode,
+            client,
+            id,
+            "HEPSIBURADA",
+          );
       if (open)
         throw new AppError(
           "Ürün için başka açık aksiyon var",
@@ -709,6 +725,7 @@ class HepsiburadaActionService {
       const listing = await this.hepsiburada.readListingForPrice({
         merchantSku: product.merchant_sku || product.barcode,
         hbSku: product.hb_sku || product.marketplace_product_id,
+        ...(locked.safety_checks?.ownFloor ? { requireExact: true } : {}),
       });
       if (!listing)
         throw new AppError(
@@ -716,9 +733,27 @@ class HepsiburadaActionService {
           409,
           "MARKET_PRODUCT_NOT_FOUND",
         );
+      if (
+        locked.safety_checks?.ownFloor &&
+        (!matchesOwnListing(product, listing) ||
+          [listing.merchantId, listing.sellerId].some(
+            (id) =>
+              id != null &&
+              this.hepsiburada.priceUploadMerchantScope?.() !==
+                "production:" + String(id).trim().toLowerCase(),
+          ))
+      )
+        throw new AppError(
+          "Toparlama için kendi ilan kimliği doğrulanamadı",
+          409,
+          "MARKET_IDENTITY_MISMATCH",
+        );
       const marketPrice = listingPrice(
         listing,
-        Boolean(locked.safety_checks?.hbFloorRecovery),
+        Boolean(
+          locked.safety_checks?.hbFloorRecovery ||
+          locked.safety_checks?.ownFloor,
+        ),
       );
       await this.actions.recordMarketPreflight(id, marketPrice, locked);
       if (
@@ -844,6 +879,8 @@ class HepsiburadaActionService {
               client,
             });
           await this.uploadBackpressure?.assertCooldownElapsed(client);
+          if (locked.safety_checks?.independent)
+            await this.repricer.independent.assertChild(client, locked, true);
         },
       );
     } catch (error) {

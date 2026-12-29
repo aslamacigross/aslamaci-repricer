@@ -84,6 +84,8 @@ class HepsiburadaAutoRepricerService {
     if (await this.dispatchGate?.isPaused())
       return { metadata: { priceDispatchPaused: true, verification } };
     const mutationGatesOpen = this.hepsiburada.livePriceUpdatesEnabled();
+    if (!global.dryRun && global.repricerEnabled && mutationGatesOpen)
+      await this.repricer.independent?.run("HEPSIBURADA");
     const openAutomationActions =
       global.dryRun || !global.repricerEnabled || !mutationGatesOpen
         ? []

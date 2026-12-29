@@ -13,6 +13,13 @@ function number(value, fallback) {
 }
 
 const env = {
+  independentReviewScopes: (() => {
+    try {
+      return JSON.parse(process.env.REPRICER_INDEPENDENT_REVIEW_SCOPES || "[]");
+    } catch {
+      return [];
+    }
+  })(),
   nodeEnv: process.env.NODE_ENV || "development",
   port: number(process.env.PORT, 3000),
   databaseUrl: process.env.DATABASE_URL || "",

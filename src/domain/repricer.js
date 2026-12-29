@@ -4,6 +4,7 @@ const {
   safeLowerBand,
 } = require("./candidate-economics");
 const { shippingAt } = require("./shipping-policy");
+const { createHash } = require("node:crypto");
 const { parseNumber, roundMoney, parseBoolean } = require("../utils/numbers");
 const { calculateNetProfit, calculateNetMargin } = require("./pricing");
 
@@ -330,6 +331,80 @@ function proposePrice(product, settings = {}) {
   };
 }
 
+// An absent competitor cannot authorize a competitive move. Only the exact
+// current floor can be decided from the seller's own listing and costs.
+function buyboxState(product, global) {
+  const age = Date.now() - Date.parse(product.buybox_updated_at);
+  const missing =
+    parseNumber(product.buybox_price) <= 0 || parseNumber(product.rank) <= 0;
+  const stale =
+    !Number.isFinite(age) ||
+    age < 0 ||
+    age > parseNumber(global.buyboxMaxAgeMinutes, 20) * 60000;
+  return { missing, stale };
+}
+
+function ownFloorEvidence(product, settings, proposal, minimum) {
+  const current = parseNumber(product.my_price);
+  const validExpense = (v) => parseNumber(v, -1) >= 0;
+  if (
+    settings.mode !== "AUTOMATIC" ||
+    !parseBoolean(product.auto_update) ||
+    !parseBoolean(settings.auto_update) ||
+    !parseBoolean(product.data_complete) ||
+    parseBoolean(product.archived) ||
+    !product.barcode ||
+    !["TRENDYOL", "HEPSIBURADA"].includes(product.marketplace) ||
+    (product.marketplace === "HEPSIBURADA" &&
+      !(product.hb_sku || product.marketplace_product_id)) ||
+    proposal.action !== "MIN_FIYATA_TOPARLA" ||
+    !(current > 0 && current < minimum && minimum === proposal.proposedPrice) ||
+    !(
+      product.min_price > 0 &&
+      product.calculated_product_cost > 0 &&
+      product.desi > 0 &&
+      product.calculated_shipping_cost > 0 &&
+      product.commission_rate > 0 &&
+      product.commission_rate *
+        (product.marketplace === "HEPSIBURADA" ? 1.2 : 1) <
+        100
+    ) ||
+    ![product.packaging_cost, product.service_fee, product.target_profit].every(
+      validExpense,
+    ) ||
+    !(
+      proposal.expectedProfit >=
+      Math.max(+product.target_profit, parseNumber(settings.minimum_profit_tl))
+    )
+  )
+    return null;
+  return createHash("sha256")
+    .update(
+      JSON.stringify([
+        product.marketplace,
+        product.barcode,
+        product.merchant_sku,
+        product.hb_sku || product.marketplace_product_id,
+        current,
+        minimum,
+        +product.min_price,
+        +product.calculated_product_cost,
+        +product.calculated_shipping_cost,
+        +product.desi,
+        +product.packaging_cost,
+        +product.service_fee,
+        +product.commission_rate,
+        +product.target_profit,
+        Math.max(
+          +product.target_profit,
+          parseNumber(settings.minimum_profit_tl),
+        ),
+        proposal.expectedProfit,
+      ]),
+    )
+    .digest("hex");
+}
+
 function safetyCheck(context) {
   const { product, settings = {}, global = {}, proposal, today = {} } = context;
   const manual = parseBoolean(context.manual);
@@ -382,9 +457,33 @@ function safetyCheck(context) {
     dayStartPrice > 0
       ? (Math.abs(proposed - dayStartPrice) / dayStartPrice) * 100
       : changePct;
-  const buyboxAgeMs = product.buybox_updated_at
-    ? Date.now() - new Date(product.buybox_updated_at).getTime()
-    : Infinity;
+  const { missing, stale } = buyboxState(product, global);
+  const bound = context.lockedAction?.safety_checks?.ownFloor;
+  const ownFloor =
+    (bound || (context.allowOwnFloor && (missing || stale))) &&
+    !manual &&
+    !automaticRecovery
+      ? ownFloorEvidence(product, settings, proposal, minimum)
+      : null;
+  // A locked increase must not inherit the partial-step recovery exemption
+  // just because the minimum rose after approval. Require a fresh decision.
+  if (
+    locked &&
+    ((!manual && !automaticRecovery && !bound && !ownFloor) ||
+      proposed < minimum) &&
+    (recovery || locked.action === "MIN_FIYATA_TOPARLA") &&
+    (!recovery ||
+      locked.action !== "MIN_FIYATA_TOPARLA" ||
+      parseNumber(locked.min_price) !== minimum)
+  )
+    failures.push("STALE_PREVIEW");
+  // Never upgrade an earlier competitive or edited approval into a floor exception.
+  if (
+    context.lockedAction &&
+    (bound || ownFloor) &&
+    (context.lockedAction.action !== "MIN_FIYATA_TOPARLA" || bound !== ownFloor)
+  )
+    failures.push("STALE_PREVIEW");
 
   if (!parseBoolean(product.is_active)) failures.push("PRODUCT_INACTIVE");
   if (!parseBoolean(product.on_sale)) failures.push("PRODUCT_NOT_ON_SALE");
@@ -395,25 +494,12 @@ function safetyCheck(context) {
     failures.push("COMMISSION_MISSING");
   if (minimum <= 0) failures.push("MIN_PRICE_MISSING");
   if (proposed < minimum && !recovery) failures.push("BELOW_MIN_PRICE");
-  // Only a decision made for this floor may rely on a partial recovery step.
-  // Never reinterpret an already approved increase against a revised minimum.
-  if (
-    locked &&
-    (recovery || locked.action === "MIN_FIYATA_TOPARLA") &&
-    ((!manual && !automaticRecovery) || proposed < minimum) &&
-    (!recovery ||
-      locked.action !== "MIN_FIYATA_TOPARLA" ||
-      parseNumber(locked.min_price) !== minimum)
-  )
-    failures.push("STALE_PREVIEW");
   if (current <= 0 || !Number.isFinite(current))
     failures.push("CURRENT_PRICE_INVALID");
   if (!(proposed > 0 && Number.isFinite(proposed)))
     failures.push("TARGET_PRICE_INVALID");
-  if (parseNumber(product.buybox_price) <= 0 || !parseNumber(product.rank))
-    failures.push("BUYBOX_MISSING");
-  if (buyboxAgeMs > parseNumber(global.buyboxMaxAgeMinutes, 20) * 60000)
-    failures.push("BUYBOX_STALE");
+  if (missing && !ownFloor) failures.push("BUYBOX_MISSING");
+  if (stale && !ownFloor) failures.push("BUYBOX_STALE");
   if (proposed < current && changePct > maxSingleChangePct)
     failures.push("SINGLE_CHANGE_LIMIT");
   const maxDailyDecreasePct = parseNumber(global.maxDailyDecreasePct, 0);
@@ -506,7 +592,7 @@ function safetyCheck(context) {
   if (
     parseNumber(settings.minimum_profit_pct) > 0 &&
     expectedProfitPct < parseNumber(settings.minimum_profit_pct) &&
-    !recovery
+    (!recovery || ownFloor)
   )
     failures.push("MIN_PROFIT_PCT_VIOLATION");
   if (
@@ -532,6 +618,7 @@ function safetyCheck(context) {
     failures.push("COOLDOWN_ACTIVE");
   }
   return {
+    ...(ownFloor ? { ownFloor } : {}),
     safe: failures.length === 0,
     failures: [...new Set(failures)],
     ...(economic
@@ -549,6 +636,7 @@ function safetyCheck(context) {
 }
 
 module.exports = {
+  buyboxState,
   proposePrice,
   safetyCheck,
   visibleRankPrice,
