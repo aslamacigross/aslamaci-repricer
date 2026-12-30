@@ -1,4 +1,5 @@
 const express = require("express");
+const { requestMarket } = require("../domain/product-context");
 const { asyncRoute, AppError } = require("../utils/errors");
 function repricerRoutes({
   repricer,
@@ -11,10 +12,7 @@ function repricerRoutes({
   audit,
 }) {
   const r = express.Router();
-  const marketplace = (req) =>
-    String(
-      req.body?.marketplace || req.query?.marketplace || "TRENDYOL",
-    ).toUpperCase();
+  const marketplace = requestMarket;
   async function updateLearning(
     barcode,
     input,
@@ -73,7 +71,7 @@ function repricerRoutes({
         data: await repricer.generate({
           barcode: req.body.barcode,
           source: "WEB",
-          marketplace: marketplace(req),
+          marketplace: marketplace(req, true),
         }),
       }),
     ),

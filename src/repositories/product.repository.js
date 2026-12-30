@@ -1,5 +1,7 @@
 const { tariffSQL } = require("../domain/candidate-economics");
 const { blockedGratisCostSql } = require("../domain/gratis-purchasing");
+const { AppError } = require("../utils/errors");
+const { revision, bulkRevision, stale } = require("../domain/product-context");
 const SORT_COLUMNS = {
   name: "NULLIF(p.product_name,'')",
   price: "p.my_price",
@@ -142,34 +144,38 @@ class ProductRepository {
     };
   }
 
-  async bulkTargets({ barcodes = [], filters = {}, marketplace = "TRENDYOL" }) {
+  async bulkTargets(
+    { barcodes = [], filters = {}, marketplace = "TRENDYOL" },
+    client = this.db,
+  ) {
     if (Array.isArray(barcodes) && barcodes.length) {
       const unique = [...new Set(barcodes.map(String).filter(Boolean))];
       if (!unique.length) return [];
       return (
-        await this.db.query(
-          `SELECT p.* FROM products p
+        await client.query(
+          `SELECT p.*, row_to_json(ps) AS settings FROM products p LEFT JOIN product_settings ps ON ps.marketplace=p.marketplace AND ps.barcode=p.barcode
            WHERE p.marketplace=$1 AND p.barcode=ANY($2::text[])
-           ORDER BY p.product_name`,
+           ORDER BY p.product_name,p.barcode`,
           [marketplace, unique],
         )
       ).rows;
     }
     const { params, where } = this.buildFilter({ ...filters, marketplace });
     return (
-      await this.db.query(
-        `SELECT p.* FROM products p
+      await client.query(
+        `SELECT p.*, row_to_json(ps) AS settings FROM products p LEFT JOIN product_settings ps ON ps.marketplace=p.marketplace AND ps.barcode=p.barcode
          WHERE ${where.join(" AND ")}
-         ORDER BY p.product_name
+         ORDER BY p.product_name,p.barcode
          LIMIT 2000`,
         params,
       )
     ).rows;
   }
 
-  async previewBulkSettings(target) {
+  async previewBulkSettings(target, input = {}) {
     const items = await this.bulkTargets(target);
     return {
+      revision: bulkRevision(items, input),
       total: items.length,
       complete: items.filter((item) => item.data_complete).length,
       incomplete: items.filter((item) => !item.data_complete).length,
@@ -222,9 +228,47 @@ class ProductRepository {
     ).rows[0];
   }
 
-  async updateSettings(barcode, input, marketplace = "TRENDYOL") {
+  async withProduct(barcode, marketplace, expected, fn) {
+    const client = await this.db.connect();
+    try {
+      await client.query("BEGIN");
+      await this.lockTargets(client, marketplace, [barcode]);
+      const item = await this.get(barcode, marketplace, client);
+      if (!item)
+        throw new AppError("Ürün bulunamadı", 404, "PRODUCT_NOT_FOUND");
+      if (expected !== undefined && (!expected || expected !== revision(item)))
+        stale();
+      const result = await fn(client, item);
+      await client.query("COMMIT");
+      return result;
+    } catch (err) {
+      await client.query("ROLLBACK");
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
+  async lockTargets(client, marketplace, barcodes) {
+    const p = [marketplace, barcodes];
+    await client.query(
+      "SELECT barcode FROM products WHERE marketplace=$1 AND barcode=ANY($2::text[]) ORDER BY barcode FOR UPDATE",
+      p,
+    );
+    await client.query(
+      "SELECT barcode FROM product_settings WHERE marketplace=$1 AND barcode=ANY($2::text[]) ORDER BY barcode FOR UPDATE",
+      p,
+    );
+  }
+
+  async updateSettings(
+    barcode,
+    input,
+    marketplace = "TRENDYOL",
+    client = this.db,
+  ) {
     const existing = (
-      await this.db.query(
+      await client.query(
         `SELECT * FROM product_settings
          WHERE marketplace=$1 AND barcode=$2`,
         [marketplace, barcode],
@@ -259,7 +303,7 @@ class ProductRepository {
       Boolean(merged.auto_update),
       merged.note || null,
     ];
-    const result = await this.db.query(
+    const result = await client.query(
       `INSERT INTO product_settings(
          marketplace, barcode, strategy, price_cut_tl, max_increase_tl, max_single_change_pct, max_daily_change_pct,
          minimum_profit_tl, minimum_profit_pct, minimum_margin_pct, minimum_price,
@@ -280,7 +324,7 @@ class ProductRepository {
          auto_update=EXCLUDED.auto_update, note=EXCLUDED.note, updated_at=NOW() RETURNING *`,
       values,
     );
-    await this.db.query(
+    await client.query(
       `UPDATE products SET auto_update=$1, target_profit=COALESCE($2,target_profit), updated_at=NOW()
        WHERE marketplace=$3 AND barcode=$4`,
       [
@@ -293,13 +337,28 @@ class ProductRepository {
     return result.rows[0];
   }
 
-  async bulkUpdateSettings({ target, input, actor = "system" }) {
-    const items = await this.bulkTargets(target);
-    if (!items.length) return { updated: 0, barcodes: [] };
+  async bulkUpdateSettings({
+    target,
+    input,
+    actor = "system",
+    expected,
+    afterWrite,
+  }) {
     const client = await this.db.connect();
     try {
       await client.query("BEGIN");
-      const barcodes = items.map((item) => item.barcode);
+      const initial = await this.bulkTargets(target, client);
+      if (
+        !initial.length ||
+        !expected ||
+        bulkRevision(initial, input) !== expected
+      )
+        stale();
+      const barcodes = initial.map((item) => item.barcode);
+      await this.lockTargets(client, target.marketplace, barcodes);
+      // Re-evaluate after lock acquisition. Never retarget a filtered update.
+      const items = await this.bulkTargets(target, client);
+      if (bulkRevision(items, input) !== expected) stale();
       const existingRows = (
         await client.query(
           `SELECT * FROM product_settings
@@ -386,8 +445,7 @@ class ProductRepository {
            AND p.barcode=ANY($2::text[])`,
         [target.marketplace || "TRENDYOL", barcodes],
       );
-      await client.query("COMMIT");
-      return {
+      const data = {
         updated: rows.length,
         barcodes,
         sample: items.slice(0, 10).map((item) => ({
@@ -396,6 +454,9 @@ class ProductRepository {
         })),
         actor,
       };
+      if (afterWrite) await afterWrite(client, data);
+      await client.query("COMMIT");
+      return data;
     } catch (error) {
       await client.query("ROLLBACK");
       throw error;

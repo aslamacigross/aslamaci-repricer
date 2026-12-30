@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import recoveryStatus from "../../../shared/sending-recovery-status.json";
 import {
   CartesianGrid,
@@ -234,13 +234,25 @@ export default function Operations({
         }
       />
       {mode === "buybox" && (
-        <Buybox key={refresh} notify={notify} marketplace={marketplace} />
+        <Buybox
+          key={`${marketplace}:${refresh}`}
+          notify={notify}
+          marketplace={marketplace}
+        />
       )}{" "}
       {mode === "repricer" && (
-        <Repricer key={refresh} notify={notify} marketplace={marketplace} />
+        <Repricer
+          key={`${marketplace}:${refresh}`}
+          notify={notify}
+          marketplace={marketplace}
+        />
       )}{" "}
       {mode === "actions" && (
-        <Actions key={refresh} notify={notify} marketplace={marketplace} />
+        <Actions
+          key={`${marketplace}:${refresh}`}
+          notify={notify}
+          marketplace={marketplace}
+        />
       )}{" "}
       {mode === "learning" && (
         <Learning key={refresh} notify={notify} marketplace={marketplace} />
@@ -285,7 +297,13 @@ function Buybox({ notify, marketplace }) {
     }),
     [error, setError] = useState(null),
     [reload, setReload] = useState(0);
-  useEffect(() => {
+  useLayoutEffect(() => {
+    const controller = new AbortController();
+    setError(null);
+    // Keep the input mounted across debounce without presenting old rows.
+    setPayload(
+      (old) => old && { ...old, items: [], total: 0, page: filters.page },
+    );
     const id = setTimeout(
       () => {
         const query = new URLSearchParams(
@@ -293,11 +311,30 @@ function Buybox({ notify, marketplace }) {
             ([, value]) => value !== "",
           ),
         );
-        get(`/api/buybox?${query}`).then(setPayload).catch(setError);
+        get(`/api/buybox?${query}`, { signal: controller.signal })
+          .then((next) => {
+            if (controller.signal.aborted) return;
+            if (
+              next.items.some(
+                (p) => p.marketplace && p.marketplace !== marketplace,
+              )
+            )
+              throw new Error("Sonuç pazaryeri uyuşmuyor.");
+            setPayload({
+              ...next,
+              items: next.items.map((row) => ({ ...row, marketplace })),
+            });
+          })
+          .catch((e) => {
+            if (!controller.signal.aborted) setError(e);
+          });
       },
       filters.search ? 250 : 0,
     );
-    return () => clearTimeout(id);
+    return () => {
+      clearTimeout(id);
+      controller.abort();
+    };
   }, [filters, reload, marketplace]);
   async function exportAll(columns) {
     try {
@@ -551,7 +588,11 @@ function BuyboxTable({ payload, filters, setFilters, onExport }) {
           onChange={(page) => setFilters((current) => ({ ...current, page }))}
         />
       </div>
-      <BuyboxHistory product={selected} onClose={() => setSelected(null)} />
+      <BuyboxHistory
+        key={selected?.barcode || ""}
+        product={selected}
+        onClose={() => setSelected(null)}
+      />
       <RepricerPreviewDetail
         item={previewDetail}
         onClose={() => setPreviewDetail(null)}
@@ -562,9 +603,10 @@ function BuyboxTable({ payload, filters, setFilters, onExport }) {
 
 function ProductThumb({ product }) {
   const [failed, setFailed] = useState(false);
-  const src = product?.product_image_url
-    ? `/api/products/${encodeURIComponent(product.barcode)}/image?marketplace=${product.marketplace || "TRENDYOL"}`
-    : null;
+  const src =
+    product?.product_image_url && product.marketplace
+      ? `/api/products/${encodeURIComponent(product.barcode)}/image?marketplace=${product.marketplace}`
+      : null;
   useEffect(() => setFailed(false), [src]);
   if (!src || failed)
     return <span className="product-thumb product-thumb-empty">-</span>;
@@ -611,11 +653,18 @@ function BuyboxHistory({ product, onClose }) {
   useEffect(() => {
     setItems(null);
     if (!product) return;
+    const controller = new AbortController();
     get(
-      `/api/products/${product.barcode}/buybox-history?marketplace=${product.marketplace || "TRENDYOL"}`,
+      `/api/products/${encodeURIComponent(product.barcode)}/buybox-history?marketplace=${product.marketplace}`,
+      { signal: controller.signal },
     )
-      .then((result) => setItems(result.items || []))
-      .catch(() => setItems([]));
+      .then((result) => {
+        if (!controller.signal.aborted) setItems(result.items || []);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setItems([]);
+      });
+    return () => controller.abort();
   }, [product]);
   const chartData = [...(items || [])].reverse().map((item) => ({
     ...item,
@@ -702,33 +751,48 @@ function Repricer({ notify, marketplace }) {
     [items, setItems] = useState(null),
     [selectedPreview, setSelectedPreview] = useState(null),
     [loading, setLoading] = useState(false);
-  async function preview() {
+  const request = useRef(null);
+  useLayoutEffect(
+    () => () => {
+      request.current = null;
+    },
+    [marketplace, barcode],
+  );
+  async function run(generate) {
+    if (request.current) return;
+    const ticket = {};
+    request.current = ticket;
     setLoading(true);
+    setSelectedPreview(null);
+    setItems(null);
     try {
-      const x = await post("/api/repricer/preview", {
-        barcode: barcode || undefined,
-        marketplace,
-      });
-      setItems(x.items);
+      const x = await post(
+        generate ? "/api/repricer/generate-actions" : "/api/repricer/preview",
+        {
+          barcode: barcode || undefined,
+          marketplace,
+        },
+      );
+      if (request.current !== ticket) return;
+      if (generate) notify(`${x.data.created} aksiyon oluşturuldu`);
+      else {
+        if (
+          x.items.some(
+            (i) =>
+              (i.marketplace && i.marketplace !== marketplace) ||
+              (barcode && i.barcode !== barcode),
+          )
+        )
+          throw new Error("Önizlemedeki ürün bilgileri uyuşmuyor.");
+        setItems(x.items);
+      }
     } catch (e) {
-      notify(e.message, "error");
+      if (request.current === ticket) notify(e.message, "error");
     } finally {
-      setLoading(false);
-    }
-  }
-  async function generate() {
-    setLoading(true);
-    try {
-      const x = await post("/api/repricer/generate-actions", {
-        barcode: barcode || undefined,
-        marketplace,
-      });
-      notify(`${x.data.created} aksiyon oluşturuldu`);
-      setItems(null);
-    } catch (e) {
-      notify(e.message, "error");
-    } finally {
-      setLoading(false);
+      if (request.current === ticket) {
+        request.current = null;
+        setLoading(false);
+      }
     }
   }
   const cols = [
@@ -835,18 +899,23 @@ function Repricer({ notify, marketplace }) {
       <div className="command-bar">
         <input
           value={barcode}
-          onChange={(e) => setBarcode(e.target.value)}
+          onChange={(e) => {
+            setBarcode(e.target.value);
+            setItems(null);
+            setSelectedPreview(null);
+            setLoading(false);
+          }}
           placeholder="İsteğe bağlı barkod"
         />
         <Button
           variant="secondary"
           icon={Eye}
-          onClick={preview}
+          onClick={() => run(false)}
           disabled={loading}
         >
           Önizle
         </Button>
-        <Button icon={Play} onClick={generate} disabled={loading}>
+        <Button icon={Play} onClick={() => run(true)} disabled={loading}>
           Aksiyon oluştur
         </Button>
       </div>

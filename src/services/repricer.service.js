@@ -515,12 +515,19 @@ class RepricerService {
     const normalizedMarketplace = this.ensureSupportedMarketplace(
       options.marketplace,
     );
-    const products = await this.candidates(barcode, normalizedMarketplace);
+    const client = options.client;
+    const products = await this.candidates(
+      barcode,
+      normalizedMarketplace,
+      client,
+    );
     let product = products[0];
     if (!product)
       throw new AppError("Ürün bulunamadı", 404, "PRODUCT_NOT_FOUND");
     if (this.hbCashEconomy && product)
-      product = await this.hbCashEconomy.prepare(product);
+      product = await this.hbCashEconomy.prepare(product, {
+        queryable: client || this.db,
+      });
     const price = roundMoney(proposedPrice);
     const current = roundMoney(product.my_price);
     const action =
@@ -550,8 +557,12 @@ class RepricerService {
     };
     if (this.hbCashEconomy)
       proposal = this.hbCashEconomy.proposal(product, proposal);
-    const global = await this.globalSettings();
-    const today = await this.actions.todayStats(barcode, normalizedMarketplace);
+    const global = await this.globalSettings(client);
+    const today = await this.actions.todayStats(
+      barcode,
+      normalizedMarketplace,
+      client,
+    );
     const settings = {
       ...product,
       price_cut_tl: product.price_cut_tl ?? global.defaultPriceCut,
@@ -616,7 +627,7 @@ class RepricerService {
       safety.hbCash = proposal.economicComparison;
     const source = options.source || "MANUAL";
     const strategy = options.strategy || "Manuel";
-    const created = await this.actions.create({
+    const draft = {
       marketplace: normalizedMarketplace,
       barcode,
       product_name: product.product_name,
@@ -640,11 +651,21 @@ class RepricerService {
       safety_checks: safety,
       expires_at: new Date(Date.now() + 15 * 60000),
       reverts_action_id: options.revertsActionId || null,
-    });
+    };
+    const created = options.drawerRevision
+      ? await this.actions.createForGeneration(draft, client)
+      : await this.actions.create(draft, client);
+    if (!created)
+      throw new AppError(
+        "Bu işlem daha önce kaydedildi. İşlemlerden kontrol edin.",
+        409,
+        "DUPLICATE_MANUAL_ACTION",
+      );
     await this.actions.recordDecision(
       created.id,
       { barcode, strategy, actor, source },
       { ...proposal, safety },
+      client,
     );
     return created;
   }

@@ -158,18 +158,26 @@ function formatMappingError(error) {
   return `${error.message} (${readable})`;
 }
 
-function ProductImage({ product }) {
+export function ProductImage({ product, marketplace }) {
+  const [failed, setFailed] = useState(null);
+  const source =
+    product?.barcode &&
+    marketplace &&
+    (!product.marketplace || product.marketplace === marketplace)
+      ? `/api/products/${encodeURIComponent(product.barcode)}/image?marketplace=${marketplace}`
+      : null;
   return (
     <span className="mapping-product-image">
-      <img
-        src={`/api/products/${encodeURIComponent(product.barcode)}/image`}
-        alt={product.product_name || "Ürün görseli"}
-        onError={(event) => {
-          event.currentTarget.style.display = "none";
-          event.currentTarget.nextElementSibling.style.display = "grid";
-        }}
-      />
-      <span>Görsel yok</span>
+      {source && source !== failed ? (
+        <img
+          key={source}
+          src={source}
+          alt={product.product_name || "Ürün görseli"}
+          onError={() => setFailed(source)}
+        />
+      ) : (
+        <span style={{ display: "grid" }}>Görsel yok</span>
+      )}
     </span>
   );
 }
@@ -298,10 +306,28 @@ export default function MappingSuggestions({
   if (view === "learning")
     return <MappingLearningHistory marketplace={marketplace} />;
   if (view === "diagnostics")
-    return <MappingDiagnostics notify={notify} marketplace={marketplace} />;
+    return (
+      <MappingDiagnostics
+        key={marketplace}
+        notify={notify}
+        marketplace={marketplace}
+      />
+    );
   if (view === "manual-costs")
-    return <ManualCostQueue notify={notify} marketplace={marketplace} />;
-  return <SuggestionQueue notify={notify} marketplace={marketplace} />;
+    return (
+      <ManualCostQueue
+        key={marketplace}
+        notify={notify}
+        marketplace={marketplace}
+      />
+    );
+  return (
+    <SuggestionQueue
+      key={marketplace}
+      notify={notify}
+      marketplace={marketplace}
+    />
+  );
 }
 
 function ManualCostQueue({ notify, marketplace = "TRENDYOL" }) {
@@ -480,7 +506,7 @@ function ManualCostDrawer({
       {item && (
         <div className="form-grid">
           <div className="detail-hero">
-            <ProductImage product={item} />
+            <ProductImage product={item} marketplace={marketplace} />
             <div>
               <strong>{item.product_name}</strong>
               <small>{item.reason}</small>
@@ -1034,7 +1060,9 @@ function SuggestionQueue({ notify, marketplace = "TRENDYOL" }) {
         label: "Görsel",
         sortable: false,
         exportable: false,
-        render: (row) => <ProductImage product={row} />,
+        render: (row) => (
+          <ProductImage product={row} marketplace={marketplace} />
+        ),
       },
       { key: "barcode", label: identifierLabel(marketplace) },
       { key: "product_name", label: productLabel(marketplace), width: 300 },
@@ -1244,6 +1272,7 @@ function SuggestionQueue({ notify, marketplace = "TRENDYOL" }) {
         <Empty label="Bu filtrelerde mapping önerisi yok" />
       )}
       <SuggestionDrawer
+        marketplace={marketplace}
         suggestion={detail}
         onClose={() => setDetail(null)}
         onChanged={async () => {
@@ -1272,6 +1301,7 @@ function SuggestionQueue({ notify, marketplace = "TRENDYOL" }) {
 }
 
 function SuggestionDrawer({
+  marketplace,
   suggestion,
   onClose,
   onChanged,
@@ -1371,7 +1401,7 @@ function SuggestionDrawer({
     >
       <div className="mapping-suggestion-detail">
         <div className="mapping-product-hero">
-          <ProductImage product={suggestion} />
+          <ProductImage product={suggestion} marketplace={marketplace} />
           <div>
             <span>{suggestion.barcode}</span>
             <h3>{suggestion.product_name}</h3>

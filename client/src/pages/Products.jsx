@@ -184,9 +184,10 @@ const columns = [
 
 function ProductThumb({ product }) {
   const [failed, setFailed] = useState(false);
-  const src = product?.product_image_url
-    ? `/api/products/${encodeURIComponent(product.barcode)}/image?marketplace=${product.marketplace || "TRENDYOL"}`
-    : null;
+  const src =
+    product?.product_image_url && product.marketplace
+      ? `/api/products/${encodeURIComponent(product.barcode)}/image?marketplace=${product.marketplace}`
+      : null;
   useEffect(() => setFailed(false), [src]);
   if (!src || failed)
     return <span className="product-thumb product-thumb-empty">-</span>;
@@ -247,6 +248,27 @@ export async function fetchAllProducts(filters, fetchPage = get) {
 }
 
 export default function Products({ notify, marketplace = "TRENDYOL" }) {
+  // Selection, draft and pending callbacks belong to a single market visit.
+  return (
+    <ProductList key={marketplace} notify={notify} marketplace={marketplace} />
+  );
+}
+
+function sameListing(row, item, marketplace) {
+  if (
+    !row?.barcode ||
+    !item ||
+    row.barcode !== item.barcode ||
+    item.marketplace !== marketplace ||
+    (row.marketplace && row.marketplace !== marketplace)
+  )
+    return false;
+  return ["id", "hb_sku", "merchant_sku", "marketplace_product_id"].every(
+    (k) => row[k] == null || String(row[k]) === String(item[k]),
+  );
+}
+
+function ProductList({ notify, marketplace }) {
   const [filters, setFilters] = useState(initialFilters),
     [result, setResult] = useState(null),
     [loading, setLoading] = useState(true),
@@ -279,7 +301,21 @@ export default function Products({ notify, marketplace = "TRENDYOL" }) {
       const next = await get(`/api/products?${query}`, {
         signal: controller.signal,
       });
-      if (ownsRequest()) setResult(next);
+      if (ownsRequest()) {
+        if (
+          next.items.some(
+            (p) => p.marketplace && p.marketplace !== currentMarketplace,
+          )
+        )
+          throw new Error("Ürün pazaryeri uyuşmuyor.");
+        setResult({
+          ...next,
+          items: next.items.map((p) => ({
+            ...p,
+            marketplace: currentMarketplace,
+          })),
+        });
+      }
     } catch (e) {
       if (ownsRequest() && e.name !== "AbortError") setError(e);
     } finally {
@@ -302,39 +338,123 @@ export default function Products({ notify, marketplace = "TRENDYOL" }) {
       request.controller?.abort();
     };
   }, [filters, marketplace, load]);
+  const visit = useRef(null);
+  const write = useRef(null);
+  useLayoutEffect(
+    () => () => {
+      visit.current?.controller.abort();
+      visit.current = null;
+    },
+    [],
+  );
+  function close() {
+    visit.current?.controller.abort();
+    visit.current = null;
+    setSelected(null);
+    setDetail(null);
+  }
   async function open(row) {
+    if (!listRequest.current.mounted || !sameListing(row, row, marketplace))
+      return;
+    visit.current?.controller.abort();
+    const token = { row, controller: new AbortController() };
+    visit.current = token;
     setSelected(row);
     setDetail(null);
+    setTab("cost");
+    const uri = `/api/products/${encodeURIComponent(row.barcode)}`;
+    const options = { signal: token.controller.signal };
     try {
       const [x, b] = await Promise.all([
-        get(`/api/products/${row.barcode}?marketplace=${marketplace}`),
-        get(
-          `/api/products/${row.barcode}/cost-breakdown?marketplace=${marketplace}`,
-        ),
+        get(`${uri}?marketplace=${marketplace}`, options),
+        get(`${uri}/cost-breakdown?marketplace=${marketplace}`, options),
       ]);
-      setDetail({ ...x.data, breakdown: b.data });
+      if (visit.current !== token) return;
+      if (
+        !sameListing(row, x.data, marketplace) ||
+        !sameListing(x.data, b.data?.product, marketplace) ||
+        !x.revision ||
+        x.revision !== b.revision ||
+        [x.data.settings, b.data.product.settings].some(
+          (s) =>
+            s &&
+            ((s.barcode != null && s.barcode !== row.barcode) ||
+              (s.marketplace != null && s.marketplace !== marketplace)),
+        )
+      ) {
+        throw new Error(
+          "İlan veya maliyet bilgisi değişti. Ürünü tekrar açın.",
+        );
+      }
+      setDetail({
+        ...x.data,
+        breakdown: b.data,
+        revision: x.revision,
+        visit: token,
+      });
     } catch (e) {
+      if (visit.current !== token) return;
+      close();
       notify(e.message, "error");
     }
   }
-  async function save() {
+  async function submit(kind, manualPrice) {
+    const token = visit.current;
+    if (
+      write.current ||
+      !token ||
+      detail?.visit !== token ||
+      !sameListing(token.row, detail, marketplace)
+    )
+      return;
+    const manual = kind === "manual";
+    if (
+      manual &&
+      !(Number.isFinite(Number(manualPrice)) && Number(manualPrice) > 0)
+    ) {
+      notify("Geçerli bir manuel fiyat girin.", "error");
+      return;
+    }
+    const uri = `/api/products/${encodeURIComponent(token.row.barcode)}`;
+    const identity = {
+      marketplace,
+      barcode: token.row.barcode,
+      revision: detail.revision,
+    };
+    write.current = token;
     setSaving(true);
     try {
-      const body = detail.settings || {};
-      await patch(
-        `/api/products/${detail.barcode}?marketplace=${marketplace}`,
-        {
-          ...body,
-          marketplace,
-        },
+      if (manual) {
+        await post(`${uri}/manual-price-action`, {
+          price: Number(manualPrice),
+          ...identity,
+        });
+      } else {
+        await patch(`${uri}?marketplace=${marketplace}`, {
+          ...detail.settings,
+          ...identity,
+        });
+      }
+      if (visit.current !== token) return;
+      notify(
+        manual
+          ? "Manuel fiyat aksiyonu onaya gönderildi"
+          : "Repricer ayarları kaydedildi",
       );
-      notify("Repricer ayarları kaydedildi");
-      await open(detail);
-      load();
+      if (!manual) {
+        load();
+        await open(token.row);
+      }
     } catch (e) {
-      notify(e.message, "error");
+      if (visit.current === token) {
+        if (e.code === "STALE_PRODUCT_CONTEXT") close();
+        notify(e.message, "error");
+      }
     } finally {
-      setSaving(false);
+      if (write.current === token) {
+        write.current = null;
+        setSaving(false);
+      }
     }
   }
   async function exportAll(exportColumns) {
@@ -472,6 +592,7 @@ export default function Products({ notify, marketplace = "TRENDYOL" }) {
         )}
       </div>
       <BulkSettingsDrawer
+        key={bulkOpen ? "open" : "closed"}
         open={bulkOpen}
         onClose={() => setBulkOpen(false)}
         selectedIds={selectedIds}
@@ -486,7 +607,7 @@ export default function Products({ notify, marketplace = "TRENDYOL" }) {
       />
       <Drawer
         open={Boolean(selected)}
-        onClose={() => setSelected(null)}
+        onClose={close}
         title={selected?.product_name}
         wide
       >
@@ -551,14 +672,17 @@ export default function Products({ notify, marketplace = "TRENDYOL" }) {
                 data={detail.breakdown}
                 marketplace={marketplace}
                 notify={notify}
-                onChanged={() => open(selected)}
+                onChanged={() => {
+                  if (detail.visit === visit.current) open(selected);
+                }}
               />
             )}{" "}
             {tab === "settings" && (
               <SettingsForm
                 detail={detail}
                 setDetail={setDetail}
-                save={save}
+                save={() => submit("settings")}
+                sendManual={(price) => submit("manual", price)}
                 saving={saving}
                 notify={notify}
                 marketplace={marketplace}
@@ -639,12 +763,18 @@ function BulkSettingsDrawer({
     [preview, setPreview] = useState(null),
     [loading, setLoading] = useState(false),
     [applying, setApplying] = useState(false);
-  useEffect(() => {
+  const seq = useRef(0);
+  const sending = useRef(false);
+  const [snapshot, setSnapshot] = useState("");
+  useLayoutEffect(() => {
     if (open) {
       setScope(selectedIds.length ? "selected" : "filtered");
       setPreview(null);
     }
-  }, [open, selectedIds.length]);
+    return () => {
+      seq.current += 1;
+    };
+  }, [open, selectedIds, filters, marketplace]);
   if (!open) return null;
   const pastedBarcodes = barcodeText
     .split(/[\s,;]+/)
@@ -665,31 +795,56 @@ function BulkSettingsDrawer({
         ? { barcodes: pastedBarcodes }
         : { filters: cleanFilters(filters) }),
   };
+  const context = JSON.stringify(payload);
+  function invalidate() {
+    seq.current++;
+    setPreview(null);
+    setLoading(false);
+  }
   const update = (key, value) => {
     setForm((current) => ({ ...current, [key]: value }));
-    setPreview(null);
+    invalidate();
   };
   async function loadPreview() {
+    if (loading || sending.current || !targetCount) return;
+    const id = ++seq.current;
     setLoading(true);
+    setPreview(null);
     try {
       const result = await post("/api/products/bulk-settings/preview", payload);
+      if (seq.current !== id) return;
+      setSnapshot(context);
       setPreview(result.data);
     } catch (error) {
-      notify(error.message, "error");
+      if (seq.current === id) notify(error.message, "error");
     } finally {
-      setLoading(false);
+      if (seq.current === id) setLoading(false);
     }
   }
+  const ready = Boolean(
+    preview?.total && preview.revision && snapshot === context,
+  );
   async function apply() {
+    if (!ready || loading || sending.current) return;
+    const id = ++seq.current;
+    sending.current = true;
     setApplying(true);
     try {
-      const result = await post("/api/products/bulk-settings/apply", payload);
+      const result = await post("/api/products/bulk-settings/apply", {
+        ...payload,
+        revision: preview.revision,
+      });
+      if (seq.current !== id) return;
       notify(`${result.data.updated} ürün için repricer ayarı güncellendi`);
       onDone();
       onClose();
     } catch (error) {
-      notify(error.message, "error");
+      if (seq.current === id) {
+        invalidate();
+        notify(error.message, "error");
+      }
     } finally {
+      sending.current = false;
       setApplying(false);
     }
   }
@@ -714,7 +869,7 @@ function BulkSettingsDrawer({
               disabled={!selectedIds.length}
               onChange={() => {
                 setScope("selected");
-                setPreview(null);
+                invalidate();
               }}
             />
             <span>Seçili ürünler ({selectedIds.length})</span>
@@ -725,7 +880,7 @@ function BulkSettingsDrawer({
               checked={scope === "barcodes"}
               onChange={() => {
                 setScope("barcodes");
-                setPreview(null);
+                invalidate();
               }}
             />
             <span>Barkod listesi ({pastedBarcodes.length})</span>
@@ -736,7 +891,7 @@ function BulkSettingsDrawer({
               checked={scope === "filtered"}
               onChange={() => {
                 setScope("filtered");
-                setPreview(null);
+                invalidate();
               }}
             />
             <span>Filtrelenen tüm ürünler ({total})</span>
@@ -750,7 +905,7 @@ function BulkSettingsDrawer({
               placeholder="Her satıra bir barkod yazın veya listeyi direkt yapıştırın"
               onChange={(event) => {
                 setBarcodeText(event.target.value);
-                setPreview(null);
+                invalidate();
               }}
             />
           </Field>
@@ -857,14 +1012,14 @@ function BulkSettingsDrawer({
             variant="secondary"
             icon={Calculator}
             onClick={loadPreview}
-            disabled={!targetCount || loading}
+            disabled={!targetCount || loading || applying}
           >
             {loading ? "Önizleniyor" : "Önizle"}
           </Button>
           <Button
             icon={Save}
             onClick={apply}
-            disabled={!preview?.total || applying}
+            disabled={!ready || loading || applying}
           >
             {applying ? "Uygulanıyor" : "Uygula"}
           </Button>
@@ -1071,6 +1226,7 @@ export function SettingsForm({
   detail,
   setDetail,
   save,
+  sendManual,
   saving,
   notify,
   marketplace,
@@ -1135,16 +1291,8 @@ export function SettingsForm({
   const policy = timing?.marketplace === marketplace ? timing.policy : null;
   const update = (key, value) =>
     setDetail({ ...detail, settings: { ...s, [key]: value } });
-  async function manual() {
-    try {
-      await post(`/api/products/${detail.barcode}/manual-price-action`, {
-        price: Number(manualPrice),
-        marketplace,
-      });
-      notify("Manuel fiyat aksiyonu onaya gönderildi");
-    } catch (e) {
-      notify(e.message, "error");
-    }
+  function manual() {
+    if (!saving) return sendManual?.(manualPrice);
   }
   return (
     <div className="form-grid">
@@ -1309,7 +1457,7 @@ export function SettingsForm({
             onChange={(e) => setManualPrice(e.target.value)}
           />
         </Field>
-        <Button variant="secondary" onClick={manual}>
+        <Button variant="secondary" onClick={manual} disabled={saving}>
           Onaya gönder
         </Button>
       </div>
@@ -1324,17 +1472,27 @@ export function SettingsForm({
 function HistoryPanel({ barcode, marketplace }) {
   const [data, setData] = useState(null),
     [type, setType] = useState("repricer");
+  const [error, setError] = useState(null);
   useEffect(() => {
-    Promise.all([
-      get(`/api/products/${barcode}/price-history?marketplace=${marketplace}`),
-      get(`/api/products/${barcode}/buybox-history?marketplace=${marketplace}`),
-      get(
-        `/api/products/${barcode}/repricer-history?marketplace=${marketplace}`,
+    const controller = new AbortController();
+    const uri = `/api/products/${encodeURIComponent(barcode)}`;
+    Promise.all(
+      ["price", "buybox", "repricer"].map((kind) =>
+        get(`${uri}/${kind}-history?marketplace=${marketplace}`, {
+          signal: controller.signal,
+        }),
       ),
-    ]).then(([p, b, r]) =>
-      setData({ price: p.items, buybox: b.items, repricer: r.items }),
-    );
+    )
+      .then(([p, b, r]) => {
+        if (!controller.signal.aborted)
+          setData({ price: p.items, buybox: b.items, repricer: r.items });
+      })
+      .catch((e) => {
+        if (!controller.signal.aborted) setError(e);
+      });
+    return () => controller.abort();
   }, [barcode, marketplace]);
+  if (error) return <ErrorState error={error} />;
   if (!data) return <Loading />;
   const tabs = [
     ["repricer", "Repricer aksiyonları"],

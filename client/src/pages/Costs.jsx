@@ -1,4 +1,10 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   Plus,
   RefreshCw,
@@ -128,6 +134,17 @@ function normalizeMappingForm(form) {
 }
 
 export default function Costs({ mode, notify, marketplace = "TRENDYOL" }) {
+  return (
+    <CostPage
+      key={`${mode}:${marketplace}`}
+      mode={mode}
+      notify={notify}
+      marketplace={marketplace}
+    />
+  );
+}
+function CostPage({ mode, notify, marketplace }) {
+  const activeLoad = useRef(0);
   const [items, setItems] = useState(null),
     [search, setSearch] = useState(""),
     [error, setError] = useState(null),
@@ -142,8 +159,10 @@ export default function Costs({ mode, notify, marketplace = "TRENDYOL" }) {
       desi: "",
     });
   async function load() {
+    const id = ++activeLoad.current;
     setError(null);
     try {
+      let result;
       if (mode === "shipping") {
         const params = new URLSearchParams({
           marketplace: shippingQuery.marketplace,
@@ -153,34 +172,26 @@ export default function Costs({ mode, notify, marketplace = "TRENDYOL" }) {
         if (shippingQuery.carrier) params.set("carrier", shippingQuery.carrier);
         if (shippingQuery.desi !== "")
           params.set("desi", String(shippingQuery.desi));
-        setItems((await get(`/api/shipping?${params}`)).data);
+        result = (await get(`/api/shipping?${params}`)).data;
       } else {
         const endpoint = mode === "costs" ? "cost-items" : mode;
         const params = new URLSearchParams();
         if (["mappings", "commissions"].includes(mode))
           params.set("marketplace", marketplace);
-        setItems(
-          (await get(`/api/${endpoint}${params.size ? `?${params}` : ""}`))
-            .items,
-        );
+        result = (
+          await get(`/api/${endpoint}${params.size ? `?${params}` : ""}`)
+        ).items;
       }
+      if (activeLoad.current === id) setItems(result);
     } catch (e) {
-      setError(e);
+      if (activeLoad.current === id) setError(e);
     }
   }
-  useEffect(() => {
-    setItems(null);
-    setEditing(null);
-    setShippingQuery((current) => ({
-      ...current,
-      marketplace,
-      page: 1,
-      carrier: "",
-      desi: "",
-    }));
-  }, [marketplace]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     load();
+    return () => {
+      activeLoad.current++;
+    };
   }, [
     mode,
     shippingQuery.marketplace,

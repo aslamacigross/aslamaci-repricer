@@ -202,6 +202,7 @@ describe("Products maliyet yönetimi", () => {
   test("Products satırından drawer açılır; kullanıcı ikinci bileşen ekleyip mevcut bileşeni kaldırmayı önizler", async () => {
     const product = {
       ...baseBreakdownData.product,
+      marketplace: "TRENDYOL",
       barcode: "MIXED-219",
       product_name: "Penne Fusilli Paket",
       brand: "Harras",
@@ -236,9 +237,12 @@ describe("Products maliyet yönetimi", () => {
       if (path.startsWith("/api/products?"))
         return { items: [product], total: 1, page: 1, limit: 50 };
       if (path.includes("/cost-breakdown"))
-        return { data: { product, mappings } };
+        return { revision: "mix-r1", data: { product, mappings } };
       if (path.includes("/api/products/MIXED-219?"))
-        return { data: { ...product, barcode: "MIXED-219", settings: {} } };
+        return {
+          revision: "mix-r1",
+          data: { ...product, barcode: "MIXED-219", settings: {} },
+        };
       if (path.includes("/context"))
         return {
           data: {
