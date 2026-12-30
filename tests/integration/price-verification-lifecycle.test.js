@@ -2615,6 +2615,17 @@ for (const m of ["TRENDYOL", "HEPSIBURADA"]) {
 
 // The ownership of a return must survive the queue, not just the outcome read.
 async function returnProbe(m) {
+  // A return is eligible only when the first verification read an actual
+  // recipe and the box used in the 448 + 25 TL fixture. Scalars alone cannot
+  // stand in for either input after the listing is verified.
+  await receiptPackaging(m);
+  await db.query(
+    "INSERT INTO cost_items(item_code,item_name,unit_cost,unit_desi) VALUES('RC','fixture',448,1) ON CONFLICT(item_code) DO UPDATE SET unit_cost=448,unit_desi=1",
+  );
+  await db.query(
+    "INSERT INTO product_cost_mappings(marketplace,barcode,cost_item_code,quantity) VALUES ($1,'VERIFY','RC',1)",
+    [m],
+  );
   await db.query(
     "UPDATE products SET rank=1,buybox_price=my_price,second_price=970,third_price=990 WHERE marketplace=$1",
     [m],
