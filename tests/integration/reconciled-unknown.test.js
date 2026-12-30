@@ -40,7 +40,9 @@ test.before(async () => {
     ALTER TABLE repricer_actions ADD COLUMN batch_checked_at TIMESTAMPTZ;
     ALTER TABLE repricer_actions ADD COLUMN verification_error TEXT;
     CREATE TABLE price_change_outcomes(action_id BIGINT,result TEXT,elapsed_minutes INT,checked_at TIMESTAMPTZ);
-    CREATE TABLE products(marketplace TEXT,barcode TEXT,buybox_price NUMERIC,rank INT,calculated_net_profit NUMERIC);
+    CREATE TABLE products(marketplace TEXT,barcode TEXT,buybox_price NUMERIC,rank INT,calculated_net_profit NUMERIC,
+      id BIGSERIAL, merchant_sku TEXT,hb_sku TEXT,listing_id TEXT,marketplace_product_id TEXT,catalog_gtin TEXT,
+      my_price NUMERIC,list_price NUMERIC,last_price_change_at TIMESTAMPTZ);
   `);
   transaction = async (work) => {
     await db.query("BEGIN");
