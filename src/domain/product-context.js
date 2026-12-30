@@ -38,8 +38,19 @@ function requestMarket(req, required = false) {
   return market;
 }
 
+// adaptiveBuybox updates these outputs even when it only schedules a retry.
+// Include all other fields, especially adaptive_sync_enabled and user choices.
+function settingsContext(settings) {
+  if (!settings) return settings;
+  const data = { ...settings };
+  delete data.updated_at;
+  delete data.adaptive_sync_minutes;
+  delete data.next_buybox_sync_at;
+  delete data.competition_score;
+  return data;
+}
+
 // The revision is an optimistic concurrency check, never an access credential.
-// Routine rank refreshes must not invalidate a still-current form.
 function identity(p) {
   return [
     p.marketplace,
@@ -55,7 +66,7 @@ function identity(p) {
     p.locked,
     p.auto_update,
     p.target_profit,
-    p.settings,
+    settingsContext(p.settings),
   ];
 }
 function revision(p) {

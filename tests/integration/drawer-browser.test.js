@@ -183,6 +183,11 @@ test(
           .first()
           .waitFor();
         await snap("TY-Y");
+        // A periodic scheduler write while the drawer stays open must not
+        // invalidate the user's actions or overwrite the new schedule.
+        await sql(
+          "UPDATE product_settings SET adaptive_sync_minutes=5,next_buybox_sync_at=now()+interval '5 minutes',competition_score=42,updated_at=now() WHERE marketplace='TRENDYOL' AND barcode='Y'",
+        );
         await drawer.locator(".manual-price input").fill("990");
         const res = page.waitForResponse((r) =>
           r.url().includes("/Y/manual-price-action"),
