@@ -178,14 +178,32 @@ class LearningService {
       const before = Number(action.rank_before || 0),
         after = Number(action.rank_after || 0);
       const targetRank = Number(action.target_rank || action.rank_before || 1);
-      const targetAchieved = after > 0 && after <= targetRank;
-      const buyboxWon = after === 1 && before !== 1;
-      const buyboxLost = before === 1 && after !== 1;
+      // Record a missing observation once for this window. Retrying until
+      // another rank appears would attach it to the wrong price episode.
+      const comparable = Number.isSafeInteger(before) && before > 0;
+      if (
+        !Number.isSafeInteger(after) ||
+        after <= 0 ||
+        (!comparable && !(Number(action.target_rank) > 0))
+      ) {
+        await this.actions.recordOutcome(action, {
+          buyboxWon: null,
+          buyboxLost: null,
+          targetAchieved: null,
+          targetRank: action.target_rank,
+          result: "OBSERVATION_MISSING",
+          elapsedMinutes,
+        });
+        continue;
+      }
+      const targetAchieved = after <= targetRank;
+      const buyboxWon = comparable ? after === 1 && before !== 1 : null;
+      const buyboxLost = comparable ? before === 1 && after !== 1 : null;
       const result = buyboxWon
         ? "BUYBOX_WON"
         : buyboxLost
           ? "BUYBOX_LOST"
-          : targetAchieved && after === 1
+          : targetAchieved && after === 1 && before === 1
             ? "BUYBOX_KEPT"
             : targetAchieved
               ? "TARGET_RANK_ACHIEVED"

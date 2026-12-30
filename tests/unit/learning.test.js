@@ -53,6 +53,32 @@ test("sonuc jobu taze buybox verisiyle hedef sirayi degerlendirir", async () => 
   assert.equal(finalStatus, undefined);
 });
 
+test("an explicit target can be scored without asserting a change of winner", async () => {
+  for (const after of [1, 2]) {
+    let result;
+    const service = new LearningService({
+      actions: {
+        pendingOutcomes: async () => [
+          { id: 11, rank_before: null, rank_after: after, target_rank: 1 },
+        ],
+        recordOutcome: async (_a, outcome) => {
+          result = outcome;
+          return { id: 11 };
+        },
+        createBuyboxRecovery: async () => assert.fail("no evidence of loss"),
+      },
+    });
+    await service.checkOutcomes(5);
+    assert.equal(result.targetAchieved, after === 1);
+    assert.equal(result.buyboxLost, null);
+    assert.equal(result.buyboxWon, null);
+    assert.equal(
+      result.result,
+      after === 1 ? "TARGET_RANK_ACHIEVED" : "TARGET_RANK_MISSED",
+    );
+  }
+});
+
 test("buybox yenilenemezse eski veriyle sonuc yazilmaz", async () => {
   let recorded = 0;
   const action = { id: 8, barcode: "8695077036402", target_rank: 1 };

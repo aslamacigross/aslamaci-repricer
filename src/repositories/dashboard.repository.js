@@ -226,6 +226,7 @@ class DashboardRepository {
         JOIN (SELECT id,strategy FROM repricer_actions WHERE marketplace=$1 ORDER BY id) ra
           ON ra.id=rr.action_id
         WHERE rr.checked_at>NOW()-INTERVAL '90 days'
+          AND rr.result IS DISTINCT FROM 'OBSERVATION_MISSING'
         GROUP BY ra.strategy ORDER BY attempts DESC`,
         [normalizedMarketplace],
       ),

@@ -427,6 +427,75 @@ pg(
           },
         );
       }
+      for (const [before, after, minute] of [
+        [1, null, 5],
+        [1, 0, 60],
+        [0, null, 60],
+        [0, 1, 5],
+      ])
+        test(`${m} • absent ranking is not a loss or a win (${before}, ${after}, ${minute}m)`, async () => {
+          const rec = await make(m);
+          await actions.confirmApplied(rec.id, verified);
+          await db.query(
+            "UPDATE repricer_actions SET rank_before=$2, target_rank=NULL, sent_at=NOW()-INTERVAL '2 hours' WHERE id=$1",
+            [rec.id, before],
+          );
+          await db.query(
+            "UPDATE products SET rank=$2,buybox_price=500,buybox_updated_at=NOW() WHERE marketplace=$1",
+            [m, after],
+          );
+          const sync = {
+            verifyPriceAction: async () => assert.fail("no second receipt"),
+            buybox: async () => ({ updatedBarcodes: ["SAME"] }),
+          };
+          let learns = 0,
+            returns = 0;
+          const observed = Object.create(actions);
+          observed.applyLearningOutcome = async () => {
+            learns++;
+          };
+          observed.createBuyboxRecovery = async () => {
+            returns++;
+          };
+          const svc = new LearningService({
+            actions: observed,
+            sync,
+            marketplace: m,
+          });
+          const run = await svc.checkOutcomes(minute, rec.id);
+          const q = (
+            await db.query(
+              "SELECT result,target_achieved,buybox_won,buybox_lost FROM price_change_outcomes WHERE action_id=$1",
+              [rec.id],
+            )
+          ).rows;
+          assert.deepEqual(q, [
+            {
+              result: "OBSERVATION_MISSING",
+              target_achieved: null,
+              buybox_won: null,
+              buybox_lost: null,
+            },
+          ]);
+          assert.equal(run.processed, 1);
+          assert.equal(run.failed, 0);
+          assert.equal(run.successful, 0);
+          assert.equal(run.recoveries, 0);
+          assert.equal(returns, 0);
+          assert.equal(learns, 0);
+          assert.equal((await svc.checkOutcomes(minute, rec.id)).processed, 0);
+          const row = await actions.get(rec.id);
+          assert.equal(row.status, "SUCCESS");
+          assert.equal(row.batch_id, "receipt-1");
+          assert.equal(row.buybox_lost, null);
+          assert.equal(row.buybox_won, null);
+          const {
+            DashboardRepository,
+          } = require("../../src/repositories/dashboard.repository");
+          const dashboard = new DashboardRepository(db);
+          await dashboard.refresh(m);
+          assert.deepEqual((await dashboard.get(m)).charts.strategies, []);
+        });
       test(
         m + " • no overwrite after a newer own listing during final GET",
         async () => {
