@@ -16,6 +16,18 @@ class CostEngineService {
     providerReads = null,
   ) {
     queryable = queryable || this.db;
+    if (
+      Array.isArray(barcode) &&
+      (!barcode.length ||
+        queryable === this.db ||
+        barcode.some((x) => typeof x !== "string" || !x.trim()))
+    ) {
+      throw new AppError(
+        "Ürün grubu yalnız işlem içinde hesaplanabilir",
+        400,
+        "INVALID_COST_BATCH",
+      );
+    }
     const normalizedMarketplace = String(
       marketplace || "TRENDYOL",
     ).toUpperCase();
@@ -94,13 +106,20 @@ class CostEngineService {
       ),
       normalizedMarketplace,
     ];
-    let filter = "";
-    if (barcode) {
-      params.push(barcode);
-      filter = `AND p.barcode=$${params.length}`;
-    }
-    const result = await queryable.query(
-      `
+    // Concurrent writes can change the price, recipe and target while UPDATE
+    // waits on a row lock. Reject the old input revision. Re-read only the
+    // conflicting keys with a fresh statement snapshot, bounded under churn.
+    const result = { rows: [], rowCount: 0 };
+    let retry;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const filter =
+        retry || Array.isArray(barcode)
+          ? "AND p.barcode=ANY($4::text[])"
+          : barcode
+            ? "AND p.barcode=$4"
+            : "";
+      const refreshed = await queryable.query(
+        `
       WITH mapping_totals AS (
         SELECT pcm.marketplace,pcm.barcode,
           ROUND(SUM(pcm.quantity*COALESCE(pcm.effective_unit_cost,ci.unit_cost)),2) product_cost,
@@ -109,9 +128,9 @@ class CostEngineService {
           COUNT(*) FILTER(WHERE ci.item_code IS NOT NULL AND (ci.unit_cost IS NULL OR ci.unit_cost<=0 OR COALESCE(ci.unit_desi,0)<=0)) incomplete_cost_count,
           COUNT(*) mapping_count
         FROM product_cost_mappings pcm LEFT JOIN cost_items ci ON ci.item_code=pcm.cost_item_code
-        WHERE pcm.marketplace=$3 ${barcode ? "AND pcm.barcode=$4" : ""} GROUP BY pcm.marketplace,pcm.barcode
+        WHERE pcm.marketplace=$3 ${filter.replace("p.barcode", "pcm.barcode")} GROUP BY pcm.marketplace,pcm.barcode
       ), calculated AS (
-        SELECT p.marketplace,p.barcode,COALESCE(mt.product_cost,0) product_cost,
+        SELECT p.marketplace,p.barcode,p.xmin AS input_version,COALESCE(mt.product_cost,0) product_cost,
           CEIL(COALESCE(p.manual_desi_override,mt.total_desi,0)) total_desi,
           COALESCE(sc.cost_inc_vat,0) standard_shipping,
           CASE WHEN p.marketplace='TRENDYOL' AND sc.cost_inc_vat>0 AND sc.desi_kg BETWEEN 1 AND 10 THEN ${bandSQL(0)} END AS low_rate,
@@ -176,7 +195,7 @@ class CostEngineService {
             AND candidate-ROUND(candidate*sku_rate/100,2)>=required-standard_shipping+fee
         ) END AS cash_minimum
         FROM economics e
-      )
+      ), applied AS (
       UPDATE products p SET
         calculated_product_cost=CASE WHEN c.supplier_cost_unknown THEN NULL ELSE c.product_cost END,desi=c.total_desi,calculated_shipping_cost=c.shipping_cost,
         packaging_cost=c.packaging_cost,service_fee=COALESCE(p.service_fee,$2),
@@ -198,10 +217,28 @@ class CostEngineService {
           WHEN c.total_desi<=0 THEN 'DESI_MISSING' WHEN c.shipping_cost<=0 THEN 'SHIPPING_MISSING'
           WHEN NOT c.packaging_rule_found THEN 'PACKAGING_MISSING' ELSE 'COMPLETE' END,
         updated_at=NOW()
-      FROM priced c WHERE p.marketplace=c.marketplace AND p.barcode=c.barcode RETURNING p.barcode,p.data_complete,p.min_price,to_jsonb(p)->>'merchant_sku' AS merchant_sku,to_jsonb(p)->>'hb_sku' AS hb_sku,to_jsonb(p)->'hb_cash_economics' AS hb_cash_economics
+      FROM priced c WHERE p.marketplace=c.marketplace AND p.barcode=c.barcode AND p.xmin=c.input_version RETURNING p.barcode,p.data_complete,p.min_price,to_jsonb(p)->>'merchant_sku' AS merchant_sku,to_jsonb(p)->>'hb_sku' AS hb_sku,to_jsonb(p)->'hb_cash_economics' AS hb_cash_economics
+      )
+      SELECT c.barcode,a.data_complete,a.min_price,a.merchant_sku,a.hb_sku,a.hb_cash_economics,
+             a.barcode IS NULL AS conflicted
+        FROM priced c LEFT JOIN applied a ON a.barcode=c.barcode
     `,
-      params,
-    );
+        retry || barcode ? [...params, retry || barcode] : params,
+      );
+      retry = [];
+      for (const item of refreshed.rows) {
+        if (item.conflicted) retry.push(item.barcode);
+        else result.rows.push(item);
+      }
+      result.rowCount += refreshed.rowCount - retry.length;
+      if (!retry.length) break;
+      if (attempt === 2)
+        throw new AppError(
+          "Hesap sırasında ürün değişti",
+          409,
+          "ECONOMICS_REFRESH_CONFLICT",
+        );
+    }
     let economicComparisons;
     if (normalizedMarketplace === "HEPSIBURADA" && this.hbCashEconomy) {
       const policy = this.hbCashEconomy.policy();

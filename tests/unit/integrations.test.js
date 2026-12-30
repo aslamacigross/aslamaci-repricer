@@ -132,9 +132,30 @@ test("Trendyol kargo faturasi servisleri dogru finans endpointlerini kullanir", 
   );
 });
 
+// Model a successful INSERT … RETURNING in the existing provider fixtures.
+// Real pool, locking and rollback behavior are covered by the PostgreSQL suite.
+function listingSync(options) {
+  const { db } = options;
+  const query = async (sql, params) => {
+    const result = await db.query(sql, params);
+    if (/INSERT INTO products\s*\(/i.test(sql)) {
+      assert.match(sql, /RETURNING my_price/);
+      return { rows: [{ product_name: params[1] }], rowCount: 1 };
+    }
+    return result;
+  };
+  return new SyncService({
+    ...options,
+    db: { query, connect: async () => ({ query, release() {} }) },
+    costEngine: {
+      recalculate: async (ids) => ({ processed: [].concat(ids).length }),
+    },
+  });
+}
+
 test("urun sync sadece gercekten satilabilir urunleri aktif tutar", async () => {
   const queries = [];
-  const sync = new SyncService({
+  const sync = listingSync({
     audit: {},
     trendyol: {
       listProducts: async () => ({
@@ -210,7 +231,7 @@ test("urun sync sadece gercekten satilabilir urunleri aktif tutar", async () => 
 
 test("Hepsiburada listing sync urunleri ayri marketplace olarak yazar", async () => {
   const queries = [];
-  const sync = new SyncService({
+  const sync = listingSync({
     audit: {},
     trendyol: {},
     hepsiburada: {
@@ -260,7 +281,7 @@ test("Hepsiburada listing sync urunleri ayri marketplace olarak yazar", async ()
 
 test("Hepsiburada listing sync resmi komisyon servisi sonucunu urune yazar", async () => {
   const queries = [];
-  const sync = new SyncService({
+  const sync = listingSync({
     audit: {},
     trendyol: {},
     hepsiburada: {
@@ -304,7 +325,7 @@ test("Hepsiburada listing sync resmi komisyon servisi sonucunu urune yazar", asy
 
 test("Hepsiburada listing sync alternatif komisyon SKU alanlarini eslestirir", async () => {
   const queries = [];
-  const sync = new SyncService({
+  const sync = listingSync({
     audit: {},
     trendyol: {},
     hepsiburada: {
@@ -341,7 +362,7 @@ test("Hepsiburada listing sync alternatif komisyon SKU alanlarini eslestirir", a
 
 test("Hepsiburada listing sync eksik katalog alanlarini Trendyol barkodundan tamamlamaz", async () => {
   const queries = [];
-  const sync = new SyncService({
+  const sync = listingSync({
     audit: {},
     trendyol: {},
     hepsiburada: {
@@ -386,7 +407,7 @@ test("Hepsiburada listing sync eksik katalog alanlarini Trendyol barkodundan tam
 
 test("Hepsiburada listing sync yalniz kaynakli EAN alanini katalog GTIN olarak kaydeder", async () => {
   const queries = [];
-  const sync = new SyncService({
+  const sync = listingSync({
     audit: {},
     trendyol: {},
     hepsiburada: {
@@ -459,7 +480,7 @@ test("Hepsiburada listing sync yalniz kaynakli EAN alanini katalog GTIN olarak k
 
 test("Hepsiburada listing sync katalog gorsel objelerini URL olarak normalize eder", async () => {
   const queries = [];
-  const sync = new SyncService({
+  const sync = listingSync({
     audit: {},
     trendyol: {},
     hepsiburada: {
@@ -513,7 +534,7 @@ test("Hepsiburada listing sync katalog gorsel objelerini URL olarak normalize ed
 
 test("Hepsiburada sync listingleri ana urun kaynagi yapar ve katalogla zenginlestirir", async () => {
   const queries = [];
-  const sync = new SyncService({
+  const sync = listingSync({
     audit: {},
     trendyol: {},
     hepsiburada: {
@@ -613,7 +634,7 @@ test("Hepsiburada sync listingleri ana urun kaynagi yapar ve katalogla zenginles
 test("Hepsiburada listing sync kismi katalogda eksik kalan listing icin tekil metadata sorgular", async () => {
   const queries = [];
   const metadataCalls = [];
-  const sync = new SyncService({
+  const sync = listingSync({
     audit: {},
     trendyol: {},
     hepsiburada: {
@@ -679,7 +700,7 @@ test("Hepsiburada listing sync kismi katalogda eksik kalan listing icin tekil me
 test("Hepsiburada listing sync bos bulk metadata icin detay metadata sorgular", async () => {
   const queries = [];
   const metadataCalls = [];
-  const sync = new SyncService({
+  const sync = listingSync({
     audit: {},
     trendyol: {},
     hepsiburada: {
@@ -743,7 +764,7 @@ test("Hepsiburada listing sync bos bulk metadata icin detay metadata sorgular", 
 
 test("Hepsiburada listing sync platform SKU yerine satici stok kodunu anahtar yapar", async () => {
   const queries = [];
-  const sync = new SyncService({
+  const sync = listingSync({
     audit: {},
     trendyol: {},
     hepsiburada: {
@@ -794,7 +815,7 @@ test("Hepsiburada listing sync platform SKU yerine satici stok kodunu anahtar ya
 
 test("Hepsiburada listing sync bulk katalog bos ise tekil metadata sorgular", async () => {
   const queries = [];
-  const sync = new SyncService({
+  const sync = listingSync({
     audit: {},
     trendyol: {},
     hepsiburada: {
@@ -848,7 +869,7 @@ test("Hepsiburada listing sync bulk katalog bos ise tekil metadata sorgular", as
 test("Hepsiburada listing sync platform-only kimlik icin katalog lookup spamlemez", async () => {
   const queries = [];
   let metadataCalls = 0;
-  const sync = new SyncService({
+  const sync = listingSync({
     audit: {},
     trendyol: {},
     hepsiburada: {
@@ -891,7 +912,7 @@ test("Hepsiburada listing sync platform-only kimlik icin katalog lookup spamleme
 
 test("Hepsiburada listing sync matched katalog bilgisinden urun adini tamamlar", async () => {
   const queries = [];
-  const sync = new SyncService({
+  const sync = listingSync({
     audit: {},
     trendyol: {},
     hepsiburada: {
@@ -1005,7 +1026,7 @@ test("Hepsiburada katalog sayfalari yalniz matched HB SKU ile farklilassa erken 
 
 test("Hepsiburada listing sync matched katalog listesinden dogru HB SKU satirini secer", async () => {
   const queries = [];
-  const sync = new SyncService({
+  const sync = listingSync({
     audit: {},
     trendyol: {},
     hepsiburada: {
@@ -1065,7 +1086,7 @@ test("Hepsiburada listing sync matched katalog listesinden dogru HB SKU satirini
 
 test("Hepsiburada listing sync bos katalog alanlariyla mevcut urun bilgisini ezmez", async () => {
   const queries = [];
-  const sync = new SyncService({
+  const sync = listingSync({
     audit: {},
     trendyol: {},
     hepsiburada: {
@@ -1162,7 +1183,7 @@ test("fiyat aksiyonu batch ve magazadaki fiyat birlikte dogrulaninca tamamlanir"
 });
 test("HB sync isolates merchant and SKU rates, never falls back to a stale rate after a conflict", async () => {
   const saved = [];
-  const sync = new SyncService({
+  const sync = listingSync({
     audit: {},
     trendyol: {},
     hepsiburada: {

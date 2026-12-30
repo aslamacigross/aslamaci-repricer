@@ -1,6 +1,8 @@
 const { HepsiburadaPilotPolicy } = require("../domain/hepsiburada-pilot");
 const { env } = require("../config/env");
 const logger = require("../config/logger");
+const { listingRefresh } = require("./listing-refresh");
+const { CostEngineService } = require("./cost-engine.service");
 const { roundMoney } = require("../utils/numbers");
 const { canonicalGtin } = require("../domain/catalog-gtin");
 const { normalizeBuyboxOrders } = require("./hepsiburada.service");
@@ -530,8 +532,10 @@ class SyncService {
     audit,
     observations,
     hbPilot = new HepsiburadaPilotPolicy(),
+    costEngine = new CostEngineService(db),
   }) {
     this.hbPilot = hbPilot;
+    this.costEngine = costEngine;
     this.db = db;
     this.trendyol = trendyol;
     this.hepsiburada = hepsiburada;
@@ -541,12 +545,14 @@ class SyncService {
   }
 
   async products() {
+    const refresh = await listingRefresh(this.db, this.costEngine, "TRENDYOL");
     let page = 0,
       processed = 0;
     const seenBarcodes = new Set();
     while (true) {
       const data = await this.trendyol.listProducts(page, 100);
       const products = data.content || [];
+      const writes = [];
       for (const product of products) {
         const barcode = String(product.barcode || "").trim();
         if (!barcode) continue;
@@ -561,8 +567,11 @@ class SyncService {
           quantity > 0 &&
           salePrice > 0,
         );
-        await this.db.query(
-          `INSERT INTO products(
+        writes.push({
+          barcode,
+          write: async (client, upsert) => {
+            await upsert(
+              `INSERT INTO products(
 	          marketplace,barcode,product_name,brand,category_name,category_id,product_image_url,my_price,list_price,stock_quantity,
 	          archived,locked,on_sale,approved,commission_rate,trendyol_commission_rate,base_commission_rate,
 	          special_commission_active,special_commission_checked_at,special_commission_note,
@@ -583,38 +592,47 @@ class SyncService {
         special_commission_active=FALSE,
         special_commission_note=NULL,
         is_active=EXCLUDED.is_active,updated_at=NOW()`,
-          [
-            barcode,
-            product.title || "",
-            product.brand || "",
-            product.categoryName || "",
-            String(product.pimCategoryId || product.categoryId || ""),
-            product.productImageUrl || null,
-            salePrice,
-            Number(product.listPrice) || 0,
-            quantity,
-            Boolean(product.archived),
-            Boolean(product.locked),
-            Boolean(product.onSale),
-            Boolean(product.approved),
-            product.commission == null ? null : Number(product.commission),
-            active,
-          ],
-        );
-        processed++;
+              [
+                barcode,
+                product.title || "",
+                product.brand || "",
+                product.categoryName || "",
+                String(product.pimCategoryId || product.categoryId || ""),
+                product.productImageUrl || null,
+                salePrice,
+                Number(product.listPrice) || 0,
+                quantity,
+                Boolean(product.archived),
+                Boolean(product.locked),
+                Boolean(product.onSale),
+                Boolean(product.approved),
+                product.commission == null ? null : Number(product.commission),
+                active,
+              ],
+            );
+          },
+        });
       }
+      processed += await refresh.publish(writes);
       if (data.last === true || products.length === 0) break;
       page++;
     }
     if (seenBarcodes.size) {
-      await this.db.query(
+      await refresh.finish(
+        seenBarcodes,
         `UPDATE products
          SET is_active=FALSE,on_sale=FALSE,updated_at=NOW()
          WHERE marketplace='TRENDYOL' AND NOT (barcode=ANY($1::text[]))`,
-        [[...seenBarcodes]],
       );
     }
-    return { processed, successful: processed, failed: 0 };
+    return {
+      processed,
+      successful: processed,
+      failed: 0,
+      ...(refresh.skipped.size
+        ? { metadata: { concurrentListingsSkipped: refresh.skipped.size } }
+        : {}),
+    };
   }
 
   async hepsiburadaProducts() {
@@ -625,6 +643,11 @@ class SyncService {
         failed: 0,
         metadata: { skipped: "HEPSIBURADA_CREDENTIALS_MISSING" },
       };
+    const refresh = await listingRefresh(
+      this.db,
+      this.costEngine,
+      "HEPSIBURADA",
+    );
     const listings = await this.hepsiburada.fetchAllListings({
       pageSize: 100,
       maxPages: 200,
@@ -858,6 +881,7 @@ class SyncService {
     let commissionMatched = 0;
     let commissionMissing = 0;
     const commissionMissingSamples = [];
+    const writes = [];
     for (const row of syncRows) {
       const { listing, product } = row;
       const merchantSku = hepsiburadaListingBarcode(listing);
@@ -970,24 +994,36 @@ class SyncService {
         !archived &&
         !["PASSIVE", "INACTIVE"].includes(status);
       const active = approved && onSale && quantity > 0 && salePrice > 0;
-      const existingIdentity = (
-        await this.db.query(
-          `SELECT hb_sku,catalog_gtin
-           FROM products
-           WHERE marketplace='HEPSIBURADA' AND barcode=$1`,
-          [barcode],
-        )
-      ).rows[0];
-      const incomingHbSku = String(hbSku || "").trim();
-      const incomingGtin = String(catalogIdentity.gtin || "").trim();
-      const existingHbSku = String(existingIdentity?.hb_sku || "").trim();
-      const existingGtin = String(existingIdentity?.catalog_gtin || "").trim();
-      const identityChanged = Boolean(
-        (existingHbSku && incomingHbSku && existingHbSku !== incomingHbSku) ||
-        (existingGtin && incomingGtin && existingGtin !== incomingGtin),
-      );
-      await this.db.query(
-        `INSERT INTO products(
+      writes.push({
+        barcode,
+        write: async (client, upsert, existingIdentity, links) => {
+          const incomingHbSku = String(hbSku || "").trim();
+          const incomingGtin = String(catalogIdentity.gtin || "").trim();
+          const existingHbSku = String(existingIdentity?.hb_sku || "").trim();
+          const existingGtin = String(
+            existingIdentity?.catalog_gtin || "",
+          ).trim();
+          const identityChanged = Boolean(
+            (existingHbSku &&
+              incomingHbSku &&
+              existingHbSku !== incomingHbSku) ||
+            (existingGtin && incomingGtin && existingGtin !== incomingGtin),
+          );
+          if (identityChanged) {
+            const { rows } = await client.query(
+              `SELECT id::text||':'||xmin::text AS version FROM product_cost_mappings
+                WHERE marketplace='HEPSIBURADA' AND barcode=$1 ORDER BY id FOR UPDATE`,
+              [barcode],
+            );
+            if (
+              rows.length !== links.length ||
+              rows.some((r, i) => r.version !== links[i])
+            )
+              return "CONCURRENT_RECIPE";
+          }
+          if (
+            !(await upsert(
+              `INSERT INTO products(
           marketplace,barcode,product_name,brand,category_name,category_id,
           product_image_url,marketplace_product_id,my_price,list_price,
           stock_quantity,archived,locked,on_sale,approved,commission_rate,
@@ -1039,48 +1075,55 @@ class SyncService {
           product_image_source=COALESCE(NULLIF(EXCLUDED.product_image_source,''),products.product_image_source),
           metadata_refreshed_at=COALESCE(EXCLUDED.metadata_refreshed_at,products.metadata_refreshed_at),
           updated_at=NOW()`,
-        [
-          barcode,
-          resolvedProductName,
-          resolvedBrand,
-          resolvedCategoryName,
-          resolvedCategoryId,
-          resolvedImage,
-          platformId,
-          salePrice,
-          Number(
-            firstValue(listing, ["listPrice", "originalPrice"], salePrice),
-          ) || salePrice,
-          quantity,
-          archived,
-          onSale,
-          approved,
-          commissionRate,
-          buybox.buyboxPrice,
-          buybox.secondPrice,
-          buybox.thirdPrice,
-          buybox.rank,
-          buybox.hasMultipleSeller,
-          active,
-          catalogIdentity.gtin || null,
-          catalogIdentity.source || null,
-          merchantSku || null,
-          hbSku || null,
-          hepsiburadaListingId(listing) || null,
-          resolvedProductNameSource,
-          resolvedBrandSource,
-          resolvedCategoryNameSource,
-          resolvedImageSource,
-        ],
-      );
-      if (identityChanged) {
-        await this.db.query(
-          `DELETE FROM product_cost_mappings
-           WHERE marketplace='HEPSIBURADA' AND barcode=$1`,
-          [barcode],
-        );
-        await this.db.query(
-          `UPDATE products
+              [
+                barcode,
+                resolvedProductName,
+                resolvedBrand,
+                resolvedCategoryName,
+                resolvedCategoryId,
+                resolvedImage,
+                platformId,
+                salePrice,
+                Number(
+                  firstValue(
+                    listing,
+                    ["listPrice", "originalPrice"],
+                    salePrice,
+                  ),
+                ) || salePrice,
+                quantity,
+                archived,
+                onSale,
+                approved,
+                commissionRate,
+                buybox.buyboxPrice,
+                buybox.secondPrice,
+                buybox.thirdPrice,
+                buybox.rank,
+                buybox.hasMultipleSeller,
+                active,
+                catalogIdentity.gtin || null,
+                catalogIdentity.source || null,
+                merchantSku || null,
+                hbSku || null,
+                hepsiburadaListingId(listing) || null,
+                resolvedProductNameSource,
+                resolvedBrandSource,
+                resolvedCategoryNameSource,
+                resolvedImageSource,
+              ],
+            ))
+          )
+            return;
+          if (identityChanged) {
+            await client.query(
+              `DELETE FROM product_cost_mappings
+                WHERE marketplace='HEPSIBURADA' AND barcode=$1
+                  AND (id::text||':'||xmin::text)=ANY($2::text[])`,
+              [barcode, links],
+            );
+            await client.query(
+              `UPDATE products
            SET data_status='HB_IDENTITY_CHANGED',
                needs_cost_mapping=TRUE,
                product_name=$5,
@@ -1093,38 +1136,40 @@ class SyncService {
                catalog_gtin_source=COALESCE(NULLIF($4,''),catalog_gtin_source),
                updated_at=NOW()
            WHERE marketplace='HEPSIBURADA' AND barcode=$1`,
-          [
-            barcode,
-            incomingHbSku,
-            incomingGtin,
-            catalogIdentity.source || "",
-            resolvedProductName,
-            resolvedBrand,
-            resolvedCategoryName,
-            resolvedCategoryId,
-            resolvedImage,
-          ],
-        );
-      } else {
-        const storedProductName = (
-          await this.db.query(
-            `SELECT product_name FROM products
+              [
+                barcode,
+                incomingHbSku,
+                incomingGtin,
+                catalogIdentity.source || "",
+                resolvedProductName,
+                resolvedBrand,
+                resolvedCategoryName,
+                resolvedCategoryId,
+                resolvedImage,
+              ],
+            );
+            return "HB_IDENTITY_CHANGED";
+          } else {
+            const storedProductName = (
+              await client.query(
+                `SELECT product_name FROM products
              WHERE marketplace='HEPSIBURADA' AND barcode=$1`,
-            [barcode],
-          )
-        ).rows[0]?.product_name;
-        if (!hasText(storedProductName)) {
-          await this.db.query(
-            `UPDATE products
+                [barcode],
+              )
+            ).rows[0]?.product_name;
+            if (!hasText(storedProductName)) {
+              await client.query(
+                `UPDATE products
            SET data_status='HB_METADATA_INCOMPLETE',
                needs_cost_mapping=TRUE,
                updated_at=NOW()
            WHERE marketplace='HEPSIBURADA' AND barcode=$1`,
-            [barcode],
-          );
-        } else {
-          await this.db.query(
-            `UPDATE products
+                [barcode],
+              );
+              return "HB_METADATA_INCOMPLETE";
+            } else {
+              await client.query(
+                `UPDATE products
              SET data_status=CASE
                    WHEN data_status IN ('HB_METADATA_INCOMPLETE','INCOMPLETE')
                    THEN 'MAPPING_MISSING'
@@ -1137,18 +1182,20 @@ class SyncService {
                  END,
                  updated_at=NOW()
              WHERE marketplace='HEPSIBURADA' AND barcode=$1`,
-            [barcode],
-          );
-        }
-      }
-      processed++;
+                [barcode],
+              );
+            }
+          }
+        },
+      });
     }
+    processed += await refresh.publish(writes);
     if (seenBarcodes.size) {
-      await this.db.query(
+      await refresh.finish(
+        seenBarcodes,
         `UPDATE products
          SET is_active=FALSE,on_sale=FALSE,archived=TRUE,updated_at=NOW()
          WHERE marketplace='HEPSIBURADA' AND NOT (barcode=ANY($1::text[]))`,
-        [[...seenBarcodes]],
       );
     }
     return {
@@ -1156,6 +1203,7 @@ class SyncService {
       successful: processed,
       failed: 0,
       metadata: {
+        concurrentListingsSkipped: refresh.skipped.size,
         hepsiburadaCatalogProducts: metadataRows.length,
         hepsiburadaCatalogError: metadataError,
         hepsiburadaCatalogLookupCount: metadataLookupCount,

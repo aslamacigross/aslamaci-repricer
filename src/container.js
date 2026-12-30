@@ -146,7 +146,7 @@ function createContainer(overrides = {}) {
   const hbPilot = overrides.hbPilot || new HepsiburadaPilotPolicy();
   const sync =
     overrides.sync ||
-    new SyncService({ db, trendyol, hepsiburada, audit, hbPilot });
+    new SyncService({ db, trendyol, hepsiburada, audit, hbPilot, costEngine });
   const repricer =
     overrides.repricer ||
     new RepricerService({

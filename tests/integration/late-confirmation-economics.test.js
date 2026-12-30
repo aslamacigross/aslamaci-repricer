@@ -75,6 +75,278 @@ pg(
       INSERT INTO product_cost_mappings(marketplace,barcode,cost_item_code,quantity)VALUES('TRENDYOL','SAME','PART',1),('HEPSIBURADA','SAME','PART',1);`);
       for (const m of [ty, hb]) await engine.recalculate("SAME", db, m);
     });
+    const { SyncService } = require("../../src/services/sync.service");
+    const replace = async (m, price, beforeReturn, costEngine = engine) => {
+      const mock = async () => {
+        await beforeReturn?.();
+        return m === ty
+          ? {
+              content: [
+                {
+                  barcode: "SAME",
+                  title: "Test",
+                  salePrice: price,
+                  listPrice: price,
+                  commission: 17,
+                  approved: true,
+                  onSale: true,
+                  quantity: 6,
+                },
+              ],
+              last: true,
+            }
+          : [
+              {
+                merchantSku: "SAME",
+                hepsiburadaSku: "HB-SAME",
+                productName: "Test",
+                price,
+                availableStock: 6,
+                isSalable: true,
+                commissionRate: 17,
+              },
+            ];
+      };
+      const app = new SyncService({
+        db,
+        costEngine,
+        trendyol: { listProducts: mock },
+        hepsiburada: { configured: () => true, fetchAllListings: mock },
+        audit: { record: async () => {} },
+      });
+      return m === ty ? app.products() : app.hepsiburadaProducts();
+    };
+    test("TY • one calculation per changed page, no unrelated SKU writes", async () => {
+      const before = await read(hb);
+      let costCalls = 0;
+      const dbCapture = {
+        query: db.query,
+        async connect() {
+          const c = await db.connect();
+          return {
+            query(sql, values) {
+              if (sql.includes("WITH mapping_totals")) costCalls++;
+              return c.query(sql, values);
+            },
+            release(...args) {
+              c.release(...args);
+            },
+          };
+        },
+      };
+      const app = new SyncService({
+        db: dbCapture,
+        trendyol: {
+          listProducts: async () => ({
+            last: true,
+            content: ["SAME", "SECOND"].map((barcode) => ({
+              barcode,
+              title: "Test",
+              salePrice: 510,
+              listPrice: 510,
+              quantity: 6,
+              approved: true,
+              onSale: true,
+              commission: 17,
+            })),
+          }),
+        },
+      });
+      assert.equal((await app.products()).successful, 2);
+      assert.equal(costCalls, 1);
+      assert.equal(+(await read(ty)).calculated_net_profit, 138.3);
+      assert.deepEqual(await read(hb), before);
+      const extra = (
+        await db.query(
+          "SELECT data_complete,calculated_net_profit FROM products WHERE barcode='SECOND'",
+        )
+      ).rows[0];
+      assert.deepEqual(extra, {
+        data_complete: false,
+        calculated_net_profit: null,
+      });
+    });
+    test("HB • a merchant identity swap cannot remove a recipe edited during fetch", async () => {
+      await db.query(
+        "UPDATE products SET hb_sku='ORIGINAL' WHERE marketplace=$1",
+        [hb],
+      );
+      const result = await replace(hb, 510, async () =>
+        db.query(
+          "UPDATE product_cost_mappings SET quantity=4 WHERE marketplace=$1",
+          [hb],
+        ),
+      );
+      assert.equal((await read(hb)).hb_sku, "ORIGINAL");
+      assert.equal(result.metadata.concurrentListingsSkipped, 1);
+      const items = (
+        await db.query(
+          "SELECT quantity FROM product_cost_mappings WHERE marketplace=$1",
+          [hb],
+        )
+      ).rows;
+      assert.equal(items.length, 1);
+      assert.equal(+items[0].quantity, 4);
+    });
+    for (const m of [ty, hb]) {
+      test(
+        m +
+          " • a blocked cost refresh cannot replace newer price, target and recipe economics",
+        async () => {
+          const owner = await db.connect(),
+            refresh = await db.connect();
+          let work;
+          try {
+            const pid = (await refresh.query("SELECT pg_backend_pid() AS pid"))
+              .rows[0].pid;
+            await owner.query("BEGIN");
+            await owner.query(
+              "UPDATE products SET my_price=550,target_profit=300 WHERE marketplace=$1",
+              [m],
+            );
+            await owner.query(
+              "UPDATE product_cost_mappings SET quantity=2 WHERE marketplace=$1",
+              [m],
+            );
+            await engine.recalculate("SAME", owner, m);
+            const expected = (
+              await owner.query(
+                "SELECT my_price,target_profit,min_price,calculated_product_cost,calculated_net_profit,calculated_net_margin FROM products WHERE marketplace=$1",
+                [m],
+              )
+            ).rows[0];
+            work = engine.recalculate(undefined, refresh, m);
+            const until = Date.now() + 5000;
+            let locked = false;
+            while (!locked && Date.now() < until) {
+              locked = (
+                await db.query(
+                  "SELECT cardinality(pg_blocking_pids($1))>0 AS waiting",
+                  [pid],
+                )
+              ).rows[0].waiting;
+              if (!locked)
+                await new Promise((resolve) => setTimeout(resolve, 8));
+            }
+            assert.ok(locked);
+            await owner.query("COMMIT");
+            assert.equal((await work).processed, 1);
+            const actual = await read(m);
+            for (const k of Object.keys(expected))
+              assert.equal(actual[k], expected[k], k);
+          } finally {
+            await owner.query("ROLLBACK");
+            if (work) await work.catch(() => {});
+            refresh.release();
+            owner.release();
+          }
+        },
+      );
+    }
+    for (const m of [ty, hb]) {
+      test(
+        m +
+          " • product sync refreshes own price and economics in one transaction",
+        async () => {
+          const prev = await read(m === ty ? hb : ty);
+          await replace(m, 500, async () => {
+            await db.query(
+              "update products set target_profit=200,rank=2,buybox_updated_at=now() where marketplace=$1",
+              [m],
+            );
+          });
+          const row = await read(m);
+          assert.equal(+row.my_price, 500);
+          assert.equal(+row.calculated_net_profit, m === ty ? 130 : 113);
+          assert.equal(+row.target_profit, 200);
+          assert.ok(+row.min_price > 500);
+          assert.deepEqual(await read(m === ty ? hb : ty), prev);
+        },
+      );
+      test(
+        m + " • missing price cannot display old positive contribution",
+        async () => {
+          await replace(m, null);
+          const p = await read(m);
+          assert.equal(p.is_active, false);
+          assert.equal(p.calculated_net_profit, null);
+          assert.equal(p.calculated_net_margin, null);
+        },
+      );
+      test(
+        m + " • a stale catalog page cannot replace a later verification",
+        async () => {
+          const action = await make(m);
+          await replace(m, 450, async () =>
+            actions.confirmApplied(action.id, verified),
+          );
+          const p = await read(m);
+          assert.equal(+p.my_price, 500);
+          assert.equal(+p.calculated_net_profit, m === ty ? 130 : 113);
+          assert.equal((await actions.get(action.id)).status, "SUCCESS");
+        },
+      );
+      test(
+        m + " • two refreshes, older provider call finishes last",
+        async () => {
+          await replace(m, 450, async () => replace(m, 500));
+          assert.equal(+(await read(m)).my_price, 500);
+        },
+      );
+      test(
+        m +
+          " • error rolls back the page and concurrent observers never see half a change",
+        async () => {
+          const p = await read(m);
+          let steps = 0;
+          await assert.rejects(
+            replace(m, 510, null, {
+              async recalculate(code, tx, market) {
+                steps++;
+                assert.equal(market, m);
+                assert.notEqual(tx, db);
+                assert.deepEqual(await read(m), p);
+                await engine.recalculate(code, tx, m);
+                throw new Error("price refresh failure");
+              },
+            }),
+            /price refresh failure/,
+          );
+          assert.equal(steps, 1);
+          assert.deepEqual(await read(m), p);
+        },
+      );
+      test(
+        m + " • new recipe missing while catalog was in flight",
+        async () => {
+          await replace(m, 510, async () =>
+            db.query("DELETE FROM product_cost_mappings WHERE marketplace=$1", [
+              m,
+            ]),
+          );
+          const p = await read(m);
+          assert.equal(+p.my_price, 510);
+          assert.equal(p.data_complete, false);
+          assert.equal(p.calculated_net_profit, null);
+          assert.equal(p.min_price, null);
+        },
+      );
+      test(
+        m + " • an unchanged page does not recalculate SKUs again",
+        async () => {
+          await replace(m, 510);
+          let calls = 0;
+          await replace(m, 510, null, {
+            async recalculate() {
+              calls++;
+              throw Error("unnecessary");
+            },
+          });
+          assert.equal(calls, 0);
+          assert.equal(+(await read(m)).my_price, 510);
+        },
+      );
+    }
     for (const m of [ty, hb]) {
       for (const [name, sql, delta] of [
         [
