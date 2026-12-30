@@ -53,7 +53,7 @@ test("verified changes publish the correct shipping band in the receipt transact
     const initial = await get();
     assert.equal(+initial.calculated_shipping_cost, 88);
     let step = 0;
-    for (const [to, shipping, refresh] of [
+    for (const [to, shipping, bandChanged] of [
       [200, 94.49, true],
       [349.99, 94.49, false],
       [350, 98.34, true],
@@ -107,7 +107,12 @@ test("verified changes publish the correct shipping band in the receipt transact
       assert.equal(+after.calculated_total_cost, 40 + 5 + 2 + 25 + shipping);
       assert.equal(+after.calculated_net_profit, proof.profit);
       assert.deepEqual(inspectTarget(after, {}, to).failures, []);
-      assert.equal(calls - n, Number(refresh));
+      assert.equal(
+        shipping !== Number(before.calculated_shipping_cost),
+        bandChanged,
+      );
+      // Same shipping band no longer proves that unit costs are unchanged.
+      assert.equal(calls - n, 1);
       assert.equal(+after.min_price, +initial.min_price);
       assert.equal(+after.target_profit, 25);
       assert.equal(+after.calculated_product_cost, 40);

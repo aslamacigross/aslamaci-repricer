@@ -1783,6 +1783,14 @@ test("HB gate closes after capacity claim without sending or holding the slot", 
 });
 
 test("R4D: repeated commercial decision never queues a completed action", async (t) => {
+  // Verification now reads a real mapped item, even in an unchanged band.
+  await db.query(`
+   INSERT INTO cost_items(item_code,item_name,unit_cost,unit_desi)
+    VALUES('RC','fixture',448,1) ON CONFLICT(item_code) DO UPDATE SET unit_cost=448,unit_desi=1;
+   INSERT INTO product_cost_mappings(marketplace,barcode,cost_item_code,quantity)
+    VALUES('TRENDYOL','VERIFY','RC',1);
+   INSERT INTO packaging_rules(id,marketplace,rule_scope,match_value,packaging_cost,min_desi,max_desi,active)
+    VALUES (80001,'TRENDYOL','BARCODE','VERIFY',25,0,10,true)`);
   const { createContainer } = require("../../src/container");
   const [sameDecision] = await repricer.preview("VERIFY", "TRENDYOL");
   t.mock.method(repricer, "preview", async () => [sameDecision]);
@@ -2154,6 +2162,14 @@ for (const marketplace of ["TRENDYOL", "HEPSIBURADA"]) {
 const {
   IndependentDispatch,
 } = require("../../src/services/independent-dispatch");
+async function receiptPackaging(m) {
+  // This is the source for the existing 25 TL scalar. It must exist before
+  // the initial verification, not just before the next independent read.
+  await db.query(
+    "INSERT INTO packaging_rules(id,marketplace,rule_scope,match_value,packaging_cost,min_desi,max_desi,active) VALUES (80001,$1,'BARCODE','VERIFY',25,0,10,true)",
+    [m],
+  );
+}
 async function recoverySetup(m = "TRENDYOL", historical = 550) {
   await gate.setClosed(false);
   await db.query(`DELETE FROM shipping_costs; DELETE FROM shipping_barems;
@@ -2223,6 +2239,7 @@ for (const m of ["TRENDYOL", "HEPSIBURADA"])
       const { advance, tick, old, create, generateNew } =
         await recoverySetup(m);
       if (m === "HEPSIBURADA") hbStage5Quote(m);
+      await receiptPackaging(m);
       if (missing)
         await db.query(
           "UPDATE products SET rank=NULL,buybox_price=NULL,buybox_updated_at=NULL WHERE marketplace=$1",
@@ -2242,11 +2259,7 @@ for (const m of ["TRENDYOL", "HEPSIBURADA"])
         CostEngineService,
       } = require("../../src/services/cost-engine.service");
       actions.costEngine = new CostEngineService(db);
-      await db.query(
-        `INSERT INTO packaging_rules(id,marketplace,rule_scope,match_value,packaging_cost,min_desi,max_desi,active)
-       VALUES (80001,$1,'BARCODE','VERIFY',25,0,10,true) ON CONFLICT (id) DO NOTHING`,
-        [m],
-      );
+      assert.equal((await products.get("VERIFY", m)).data_complete, true);
       await db.query(
         "UPDATE products SET target_profit=$1 WHERE marketplace=$2",
         [m === "TRENDYOL" ? 71.81 : 51.41, m],
@@ -4187,6 +4200,7 @@ for (const m of ["TRENDYOL", "HEPSIBURADA"]) {
       const { generateNew, tick, advance, create, old } =
         await recoverySetup(m);
       if (m === "HEPSIBURADA") hbStage5Quote(m);
+      await receiptPackaging(m);
       const id = await generateNew();
       await executors[m].apply(id, "system");
       const before = await actions.get(id);
@@ -4312,6 +4326,7 @@ for (const m of ["TRENDYOL", "HEPSIBURADA"]) {
         "UPDATE products SET rank=NULL,buybox_price=NULL,buybox_updated_at=NULL WHERE marketplace=$1",
         [m],
       );
+      await receiptPackaging(m);
       const first = await generateNew();
       await executors[m].apply(first, "system");
       provider[m].price = 600;
@@ -4323,10 +4338,6 @@ for (const m of ["TRENDYOL", "HEPSIBURADA"]) {
         CostEngineService,
       } = require("../../src/services/cost-engine.service");
       actions.costEngine = new CostEngineService(db);
-      await db.query(
-        "INSERT INTO packaging_rules(id,marketplace,rule_scope,match_value,packaging_cost,min_desi,max_desi,active) VALUES (80001,$1,'BARCODE','VERIFY',25,0,10,true)",
-        [m],
-      );
       provider[m].price = 720;
       advance();
       assert.equal((await tick()).status, "REASSESS_OWN_PRICE");

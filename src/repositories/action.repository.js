@@ -12,6 +12,15 @@ const {
   requireWriteResult,
 } = require("../domain/action-recovery-status");
 
+const { roundMoney } = require("../utils/numbers");
+const { CostEngineService } = require("../services/cost-engine.service");
+
+// Observe the listing, not the whole row. A Buybox refresh or a new cost is
+// allowed during GET. A different identity or a newer own price is not.
+const VERIFY_LISTING = `jsonb_build_array(p.id::text,p.merchant_sku,p.hb_sku,
+ p.listing_id,p.marketplace_product_id,p.catalog_gtin,p.my_price,p.list_price,
+ p.last_price_change_at)`;
+
 const PENDING_INCREASE = `AND ra.action='FIYAT_ARTIR' AND ra.rank_before=1
            AND ra.status IN('PENDING','APPROVED','SENDING','AWAITING_RESULT','SENT','SUCCESS')
            AND ra.created_at>NOW()-INTERVAL '30 minutes'
@@ -394,7 +403,9 @@ class ActionRepository {
   async pendingVerifications(limit = 200, actionId = null, marketplace = null) {
     return (
       await this.db.query(
-        `SELECT * FROM repricer_actions
+        `SELECT ra.*, (SELECT ${VERIFY_LISTING} FROM products p
+          WHERE p.marketplace=ra.marketplace AND p.barcode=ra.barcode) AS verification_listing
+          FROM repricer_actions ra
          WHERE status='AWAITING_RESULT' AND verified_at IS NULL
            AND ($2::bigint IS NULL OR id=$2)
            AND ($3::text IS NULL OR marketplace=$3)
@@ -425,7 +436,7 @@ class ActionRepository {
 
   async confirmApplied(
     id,
-    { marketProduct, batchResponse, expectedBatchId },
+    { marketProduct, batchResponse, expectedBatchId, verificationListing },
     onVerified,
   ) {
     return this.withTransaction(async (client) => {
@@ -445,6 +456,15 @@ class ActionRepository {
       if (locked.status !== "AWAITING_RESULT")
         throw new Error("Fiyat aksiyonu doğrulanabilir durumda değil");
       const appliedPrice = Number(marketProduct.salePrice);
+      if (
+        !Number.isFinite(appliedPrice) ||
+        appliedPrice <= 0 ||
+        roundMoney(appliedPrice) !== roundMoney(locked.proposed_price) ||
+        (locked.marketplace === "TRENDYOL" &&
+          marketProduct.barcode != null &&
+          String(marketProduct.barcode) !== String(locked.barcode))
+      )
+        throw new Error("Doğrulanan ilan veya fiyat işlemle uyuşmuyor");
       const listPrice = Number(marketProduct.listPrice) || appliedPrice;
       const apiResponse = {
         ...(locked.api_response || {}),
@@ -464,41 +484,42 @@ class ActionRepository {
         )
       ).rows[0];
       const updated = await client.query(
-        `UPDATE products SET my_price=$1,list_price=$2,
-         calculated_net_profit=COALESCE($5,calculated_net_profit),
-         calculated_net_margin=COALESCE($6,calculated_net_margin),
+        `UPDATE products p SET my_price=$1,list_price=$2,
+         calculated_net_profit=NULL,calculated_net_margin=NULL,
          last_price_change_at=NOW(),updated_at=NOW()
-         WHERE marketplace=$3 AND barcode=$4 RETURNING calculated_shipping_cost`,
+         WHERE p.marketplace=$3 AND p.barcode=$4
+           AND ($5::boolean OR ${VERIFY_LISTING}=$6::jsonb)
+         RETURNING p.barcode`,
         [
           appliedPrice,
           listPrice,
           locked.marketplace,
           locked.barcode,
-          locked.expected_profit,
-          locked.expected_margin,
+          verificationListing === undefined,
+          JSON.stringify(verificationListing ?? null),
         ],
       );
-      // The approval stores the target band's price. Use it only to detect
-      // drift. Materialize from the current tariff and recipe, never the hint.
-      const targetShipping = Number(locked.safety_checks?.targetShipping);
-      const refreshTy =
-        locked.marketplace === "TRENDYOL" &&
-        targetShipping > 0 &&
-        targetShipping !== Number(updated.rows[0]?.calculated_shipping_cost);
-      const refreshHb =
-        locked.marketplace === "HEPSIBURADA" &&
-        (locked.safety_checks?.hbFloorRecovery || locked.safety_checks?.hbCash);
-      if (refreshTy || refreshHb) {
-        if (!this.costEngine)
-          throw new Error(
-            "Economic verification requires transactional CostEngine",
-          );
-        await this.costEngine.recalculate(
-          locked.barcode,
-          client,
-          locked.marketplace,
+      if (updated.rowCount !== 1)
+        throw new Error(
+          "İlan teyidi sırasında kayıt değişti, yeniden okunmalı",
         );
-      }
+      // expected_profit belongs to the original decision. A late listing GET
+      // cannot prove that the tariff, recipe or target is still the same.
+      if (
+        !this.costEngine &&
+        (locked.safety_checks?.hbFloorRecovery || locked.safety_checks?.hbCash)
+      )
+        throw new Error(
+          "Economic verification requires transactional CostEngine",
+        );
+      const engine = this.costEngine || new CostEngineService(this.db);
+      const refreshed = await engine.recalculate(
+        locked.barcode,
+        client,
+        locked.marketplace,
+      );
+      if (refreshed.processed !== 1)
+        throw new Error("Teyit edilen ilanın güncel maliyeti yenilenemedi");
       await client.query(
         `INSERT INTO price_war_log(
           marketplace,barcode,product_name,old_price,new_price,price_diff,

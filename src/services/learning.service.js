@@ -34,6 +34,7 @@ class LearningService {
             {
               ...result,
               expectedBatchId: action.batch_id,
+              verificationListing: action.verification_listing,
             },
             (client) =>
               this.audit?.record?.(
