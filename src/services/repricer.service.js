@@ -281,8 +281,22 @@ class RepricerService {
           };
         }
       }
+      // Do not turn a missing current contribution into a zero, or show
+      // a simulated profit calculated with an invalid cost as a real quote.
+      const unknown = safety.failures.some((code) =>
+        [
+          "COST_INCOMPLETE",
+          "CURRENT_PRICE_INVALID",
+          "COMMISSION_MISSING",
+          "TARIFF_CHANGED",
+          "HB_CASH_EVIDENCE_UNAVAILABLE",
+        ].includes(code),
+      );
       results.push({
         ...proposal,
+        ...(unknown || !(proposal.proposedPrice > 0)
+          ? { expectedProfit: null, expectedMargin: null }
+          : {}),
         ...(showExecutionBlockers &&
         proposal.action !== "KORU" &&
         product.mode !== "AUTOMATIC"
@@ -296,7 +310,12 @@ class RepricerService {
         blockedReasons: safety.failures,
         barcode: product.barcode,
         productName: product.product_name,
-        netProfitBefore: Number(product.calculated_net_profit || 0),
+        netProfitBefore:
+          unknown ||
+          product.calculated_net_profit == null ||
+          !Number.isFinite(+product.calculated_net_profit)
+            ? null
+            : Number(product.calculated_net_profit),
       });
     }
     if (!showExecutionBlockers) return results;

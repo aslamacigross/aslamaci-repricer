@@ -28,6 +28,7 @@ import {
 } from "lucide-react";
 import { get, post, patch } from "../lib/api";
 import DataTable, {
+  economicValue,
   money,
   percent,
   date,
@@ -403,7 +404,11 @@ function BuyboxTable({ payload, filters, setFilters, onExport }) {
       label: "Komisyon",
       render: (r) => percent(r.commission_rate),
     },
-    { key: "my_price", label: "Mevcut", render: (r) => money(r.my_price) },
+    {
+      key: "my_price",
+      label: "Mevcut",
+      render: (r) => (r.my_price > 0 ? money(r.my_price) : "Bilinmiyor"),
+    },
     {
       key: "buybox_price",
       label: "Buybox",
@@ -440,11 +445,15 @@ function BuyboxTable({ payload, filters, setFilters, onExport }) {
       label: "Çoklu satıcı",
       render: (r) => (r.has_multiple_seller ? "Evet" : "Hayır"),
     },
-    { key: "min_price", label: "Min fiyat", render: (r) => money(r.min_price) },
+    {
+      key: "min_price",
+      label: "Min fiyat",
+      render: (r) => economicValue(r, r.min_price, money, false),
+    },
     {
       key: "calculated_net_profit",
       label: "Net kâr",
-      render: (r) => money(r.calculated_net_profit),
+      render: (r) => economicValue(r, r.calculated_net_profit),
     },
     {
       key: "buybox_updated_at",
@@ -809,7 +818,7 @@ function Repricer({ notify, marketplace }) {
     {
       key: "expectedProfit",
       label: "Beklenen kâr",
-      render: (r) => money(r.expectedProfit),
+      render: (r) => economicValue(r, r.expectedProfit),
     },
     { key: "rank", label: "Sıra" },
     { key: "targetRank", label: "Hedef sıra" },
@@ -967,7 +976,7 @@ function RepricerPreviewDetail({ item, onClose }) {
           </div>
           <div>
             <span>Beklenen kâr</span>
-            <b>{money(item.expectedProfit)}</b>
+            <b>{economicValue(item, item.expectedProfit)}</b>
           </div>
         </div>
         <div className="metric-row">

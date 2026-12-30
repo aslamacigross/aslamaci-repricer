@@ -427,6 +427,77 @@ pg(
           },
         );
       }
+      test(
+        m +
+          " • no synthetic contribution in a preview with unknown cost or invalid own price",
+        async () => {
+          const {
+            RepricerService,
+          } = require("../../src/services/repricer.service");
+          const {
+            SettingsRepository,
+          } = require("../../src/repositories/settings.repository");
+          const service = new RepricerService({
+            db,
+            actions,
+            settings: new SettingsRepository(db),
+          });
+          const getPreview = async () => (await service.preview("SAME", m))[0];
+          const ok = await getPreview();
+          assert.equal(
+            ok.netProfitBefore,
+            Number((await read(m)).calculated_net_profit),
+          );
+          assert.ok(Number.isFinite(ok.expectedProfit));
+          for (const sql of [
+            "UPDATE products SET my_price=0,calculated_net_profit=NULL WHERE marketplace=$1",
+            "UPDATE products SET my_price=490,data_complete=FALSE,calculated_net_profit=122 WHERE marketplace=$1",
+            "UPDATE products SET data_complete=TRUE,commission_rate=0 WHERE marketplace=$1",
+          ]) {
+            await db.query(sql, [m]);
+            const preview = await getPreview();
+            assert.equal(preview.safetyChecks.safe, false);
+            assert.equal(preview.netProfitBefore, null);
+            assert.equal(preview.expectedProfit, null);
+            assert.equal(preview.expectedMargin, null);
+          }
+        },
+      );
+      test(
+        m +
+          " • invalid price and incomplete cost are not scored as actual profit or loss",
+        async () => {
+          const {
+            DashboardRepository,
+          } = require("../../src/repositories/dashboard.repository");
+          const board = new DashboardRepository(db);
+          const metrics = () => board.get({ marketplace: m, fresh: true });
+          const full = await metrics();
+          assert.equal(full.topProfit.length, 1);
+          for (const sql of [
+            "UPDATE products SET my_price=0,calculated_net_profit=-100 WHERE marketplace=$1",
+            "UPDATE products SET my_price=20,data_complete=false,calculated_net_profit=-100 WHERE marketplace=$1",
+            "UPDATE products SET my_price=20,data_complete=true,commission_rate=0,calculated_net_profit=-100 WHERE marketplace=$1",
+          ]) {
+            await db.query(sql, [m]);
+            const current = await metrics();
+            assert.equal(current.kpis.loss_products, 0);
+            assert.equal(current.kpis.below_minimum, 0);
+            assert.equal(current.kpis.average_margin, null);
+            assert.equal(current.topProfit.length, 0);
+            assert.equal(current.topRisk.length, 0);
+          }
+          await db.query(
+            "UPDATE products SET commission_rate=17 WHERE marketplace=$1",
+            [m],
+          );
+          await engine.recalculate("SAME", db, m);
+          const loss = await metrics();
+          assert.equal(loss.kpis.loss_products, 1);
+          assert.equal(loss.kpis.below_minimum, 1);
+          assert.equal(loss.topRisk.length, 1);
+        },
+      );
       for (const [before, after, minute] of [
         [1, null, 5],
         [1, 0, 60],
@@ -494,7 +565,10 @@ pg(
           } = require("../../src/repositories/dashboard.repository");
           const dashboard = new DashboardRepository(db);
           await dashboard.refresh(m);
-          assert.deepEqual((await dashboard.get(m)).charts.strategies, []);
+          assert.deepEqual(
+            (await dashboard.get({ marketplace: m })).charts.strategies,
+            [],
+          );
         });
       test(
         m + " • no overwrite after a newer own listing during final GET",

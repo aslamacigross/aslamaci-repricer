@@ -82,6 +82,58 @@ for (const Page of [Products, Operations])
       expect(leaked).toBe(false);
     },
   );
+for (const Page of [Products, Operations])
+  for (const market of [TY, HB])
+    test(
+      (Page === Products ? "products " : "buybox ") +
+        market +
+        " • unknown profit stays distinct from a genuine zero",
+      async () => {
+        const good = {
+          ...item("A", market),
+          data_complete: true,
+          data_status: "COMPLETE",
+          calculated_net_profit: "0.00",
+        };
+        const bad = {
+          ...item("B", market),
+          data_complete: false,
+          data_status: "SUPPLIER_COST_UNKNOWN",
+          calculated_net_profit: "522.97",
+          min_price: null,
+        };
+        const invalidPrice = {
+          ...good,
+          id: 3,
+          barcode: "C",
+          product_name: market + "-C",
+          my_price: 0,
+          calculated_net_profit: 900,
+        };
+        const missingValue = {
+          ...good,
+          id: 4,
+          barcode: "D",
+          product_name: market + "-D",
+          calculated_net_profit: null,
+        };
+        get.mockResolvedValue(list(good, bad, invalidPrice, missingValue));
+        render(renderView(Page, market));
+        const profit = (row) => {
+          const cells = row.closest("tr").querySelectorAll("td");
+          const index = [
+            ...row.closest("table").querySelectorAll("thead th"),
+          ].findIndex((c) => c.textContent.includes("Net kâr"));
+          expect(index).toBeGreaterThan(-1);
+          return cells[index].textContent;
+        };
+        expect(profit(await screen.findByText(market + "-A"))).toBe("₺0,00");
+        for (const key of ["B", "C", "D"])
+          expect(profit(await screen.findByText(market + "-" + key))).toBe(
+            "Bilinmiyor",
+          );
+      },
+    );
 test("bulk selection is forgotten across markets, including disjoint results", async () => {
   get.mockImplementation(async (url) =>
     url.includes(TY) ? list(item("A")) : list(item("B", HB)),

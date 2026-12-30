@@ -269,5 +269,31 @@ export const money = (value) =>
   });
 export const percent = (value) =>
   `%${Number(value || 0).toLocaleString("tr-TR", { maximumFractionDigits: 2 })}`;
+// Use for derived figures only. Valid zero contribution is not missing.
+export function economicValue(
+  row,
+  value,
+  formatter = money,
+  needsPrice = true,
+) {
+  if (row?.data_status === "HB_CASH_EVIDENCE_UNVERIFIED") return "UNKNOWN";
+  if (
+    row?.data_complete === false ||
+    (needsPrice &&
+      row &&
+      Object.hasOwn(row, "my_price") &&
+      !(row.my_price > 0)) ||
+    (row &&
+      Object.hasOwn(row, "commission_rate") &&
+      !(row.commission_rate > 0)) ||
+    (row?.data_status && row.data_status !== "COMPLETE") ||
+    value == null ||
+    String(value).trim() === "" ||
+    !Number.isFinite(Number(value))
+  )
+    return "Bilinmiyor";
+  return formatter(value);
+}
+
 export const date = (value) =>
   value ? new Date(value).toLocaleString("tr-TR") : "-";

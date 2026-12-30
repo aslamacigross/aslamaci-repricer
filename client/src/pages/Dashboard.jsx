@@ -35,7 +35,12 @@ import {
   IconButton,
   useRemote,
 } from "../components/ui";
-import DataTable, { money, percent, date } from "../components/DataTable";
+import DataTable, {
+  economicValue,
+  money,
+  percent,
+  date,
+} from "../components/DataTable";
 const cards = [
   ["total_products", "Toplam ürün", Boxes, "neutral"],
   ["active_products", "Aktif ürün", PackageCheck, "success"],
@@ -289,8 +294,8 @@ export default function Dashboard({ notify, marketplace = "TRENDYOL" }) {
                 <small>{x.barcode}</small>
               </div>
               <div>
-                <b>{money(x.value)}</b>
-                <span>{percent(x.margin)}</span>
+                <b>{economicValue(x, x.value)}</b>
+                <span>{economicValue(x, x.margin, percent)}</span>
               </div>
             </div>
           ))}
@@ -308,7 +313,7 @@ export default function Dashboard({ notify, marketplace = "TRENDYOL" }) {
               </div>
               <div>
                 <Badge tone={toneFor(x.reason)}>{x.reason}</Badge>
-                <span>{percent(x.margin)}</span>
+                <span>{economicValue(x, x.margin, percent)}</span>
               </div>
             </div>
           ))}
@@ -317,7 +322,7 @@ export default function Dashboard({ notify, marketplace = "TRENDYOL" }) {
       <section className="panel integrations-strip">
         <div>
           <span>Ortalama net marj</span>
-          <strong>{percent(k.average_margin)}</strong>
+          <strong>{economicValue(k, k.average_margin, percent)}</strong>
         </div>
         <div>
           <span>Son hata</span>
@@ -383,7 +388,11 @@ function MetricDrawer({ detail, onClose }) {
       label: "Kargo",
       render: (row) => money(row.calculated_shipping_cost),
     },
-    { key: "min_price", label: "Min", render: (row) => money(row.min_price) },
+    {
+      key: "min_price",
+      label: "Min",
+      render: (row) => economicValue(row, row.min_price, money, false),
+    },
     { key: "rank", label: "Sıra" },
     { key: "buybox_reason_code", label: "Buybox nedeni", badge: true },
     { key: "repricer_decision", label: "Repricer kararı", badge: true },
@@ -411,12 +420,12 @@ function MetricDrawer({ detail, onClose }) {
     {
       key: "calculated_net_profit",
       label: "Net kâr",
-      render: (row) => money(row.calculated_net_profit),
+      render: (row) => economicValue(row, row.calculated_net_profit),
     },
     {
       key: "calculated_net_margin",
       label: "Marj",
-      render: (row) => percent(row.calculated_net_margin),
+      render: (row) => economicValue(row, row.calculated_net_margin, percent),
     },
     { key: "data_status", label: "Veri", badge: true },
     { key: "data_issue_label", label: "Eksik nedeni", badge: true },
@@ -448,7 +457,11 @@ function MetricDrawer({ detail, onClose }) {
       label: "Yeni",
       render: (row) => money(row.proposed_price),
     },
-    { key: "min_price", label: "Min", render: (row) => money(row.min_price) },
+    {
+      key: "min_price",
+      label: "Min",
+      render: (row) => economicValue(row, row.min_price, money, false),
+    },
     { key: "source", label: "Kaynak", badge: true },
     { key: "reason", label: "Sebep" },
   ];

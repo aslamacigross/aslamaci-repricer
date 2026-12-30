@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { get, patch, post } from "../lib/api";
 import DataTable, {
+  economicValue,
   money,
   percent,
   date,
@@ -70,7 +71,11 @@ const columns = [
       <Badge tone={r.is_active ? "success" : "warning"}>{saleState(r)}</Badge>
     ),
   },
-  { key: "my_price", label: "Fiyat", render: (r) => money(r.my_price) },
+  {
+    key: "my_price",
+    label: "Fiyat",
+    render: (r) => (r.my_price > 0 ? money(r.my_price) : "Bilinmiyor"),
+  },
   {
     key: "commission_rate",
     label: "Komisyon",
@@ -113,33 +118,22 @@ const columns = [
   {
     key: "calculated_net_profit",
     label: "Net kâr",
-    render: (r) => (
-      <span
-        className={
-          Number(r.calculated_net_profit) < 0 ? "text-danger" : "text-success"
-        }
-      >
-        {r.data_status === "HB_CASH_EVIDENCE_UNVERIFIED"
-          ? "UNKNOWN"
-          : money(r.calculated_net_profit)}
-      </span>
-    ),
+    render: (r) =>
+      economicValue(r, r.calculated_net_profit, (value) => (
+        <span className={Number(value) < 0 ? "text-danger" : "text-success"}>
+          {money(value)}
+        </span>
+      )),
   },
   {
     key: "calculated_net_margin",
     label: "Marj",
-    render: (r) =>
-      r.data_status === "HB_CASH_EVIDENCE_UNVERIFIED"
-        ? "UNKNOWN"
-        : percent(r.calculated_net_margin),
+    render: (r) => economicValue(r, r.calculated_net_margin, percent),
   },
   {
     key: "min_price",
     label: "Min fiyat",
-    render: (r) =>
-      r.data_status === "HB_CASH_EVIDENCE_UNVERIFIED"
-        ? "UNKNOWN"
-        : money(r.min_price),
+    render: (r) => economicValue(r, r.min_price, money, false),
   },
   {
     key: "buybox_price",
@@ -629,15 +623,17 @@ function ProductList({ notify, marketplace }) {
             <div className="metric-row">
               <div>
                 <span>Mevcut fiyat</span>
-                <b>{money(detail.my_price)}</b>
+                <b>
+                  {detail.my_price > 0 ? money(detail.my_price) : "Bilinmiyor"}
+                </b>
               </div>
               <div>
                 <span>Minimum fiyat</span>
-                <b>{money(detail.min_price)}</b>
+                <b>{economicValue(detail, detail.min_price, money, false)}</b>
               </div>
               <div>
                 <span>Net kâr</span>
-                <b>{money(detail.calculated_net_profit)}</b>
+                <b>{economicValue(detail, detail.calculated_net_profit)}</b>
               </div>
               <div>
                 <span>Buybox sırası</span>
@@ -1184,11 +1180,16 @@ export function CostBreakdown({ data, marketplace, notify, onChanged }) {
               : `Komisyon (${percent(p.commission_rate)})`,
             cashUnknown ||
             (cashApplied && !cashCurrent) ||
-            (hb && !(Number(p.commission_rate) > 0))
+            !(Number(p.my_price) > 0) ||
+            !(Number(p.commission_rate) > 0)
               ? "UNKNOWN"
               : money(commissionAmount),
           ],
-          ...(hb && !cashApplied && !cashUnknown && p.commission_rate > 0
+          ...(hb &&
+          !cashApplied &&
+          !cashUnknown &&
+          p.my_price > 0 &&
+          p.commission_rate > 0
             ? [
                 ["Net komisyon", money(netCents / 100)],
                 ["Komisyon KDV’si (brüt tutara dahil)", money(taxCents / 100)],

@@ -1,3 +1,6 @@
+const knownEconomicsSql = (a) =>
+  `${a}.data_complete IS TRUE AND ${a}.my_price>0 AND ${a}.commission_rate>0`;
+
 const systemNumericSettingSql = (key) =>
   `(SELECT NULLIF(ss.value #>> '{}','null')::numeric FROM system_settings ss WHERE ss.key='${key}')`;
 
@@ -174,22 +177,22 @@ class DashboardRepository {
         COUNT(*) FILTER(WHERE is_active=TRUE AND stock_quantity>0 AND needs_cost_mapping AND data_status<>'MAPPING_MISSING')::int cost_data_issue,
         COUNT(*) FILTER(WHERE is_active=TRUE AND stock_quantity>0 AND (commission_rate IS NULL OR commission_rate<=0))::int missing_commission,
         COUNT(*) FILTER(WHERE is_active=TRUE AND stock_quantity>0 AND calculated_shipping_cost<=0)::int missing_shipping,
-        COUNT(*) FILTER(WHERE is_active=TRUE AND stock_quantity>0 AND calculated_net_profit<0)::int loss_products,
-        COUNT(*) FILTER(WHERE is_active=TRUE AND stock_quantity>0 AND min_price>0 AND my_price<min_price)::int below_minimum,
+        COUNT(*) FILTER(WHERE is_active=TRUE AND stock_quantity>0 AND calculated_net_profit<0 AND ${knownEconomicsSql("products")})::int loss_products,
+        COUNT(*) FILTER(WHERE is_active=TRUE AND stock_quantity>0 AND min_price>0 AND my_price<min_price AND ${knownEconomicsSql("products")})::int below_minimum,
         COUNT(*) FILTER(WHERE ${sellableSql("products")} AND COALESCE(has_multiple_seller,FALSE)=FALSE)::int buybox_single_seller,
         COUNT(*) FILTER(WHERE ${sellableSql("products")} AND COALESCE(has_multiple_seller,TRUE)=TRUE AND rank=1 AND ${buyboxDataValidSql("products")})::int buybox_owned,
         COUNT(*) FILTER(WHERE ${sellableSql("products")} AND ${buyboxActionableSql("products")})::int buybox_available,
         COUNT(*) FILTER(WHERE ${sellableSql("products")} AND ${buyboxUnavailableSql("products")})::int buybox_unavailable,
         COUNT(*) FILTER(WHERE ${sellableSql("products")} AND COALESCE(has_multiple_seller,TRUE)=TRUE AND (rank IS NULL OR buybox_price<=0 OR buybox_updated_at IS NULL OR buybox_updated_at<NOW()-INTERVAL '20 minutes'))::int stale_buybox,
         COUNT(*) FILTER(WHERE is_active=TRUE AND stock_quantity>0 AND auto_update)::int auto_update_enabled,
-        ROUND(AVG(calculated_net_margin)::numeric,2) average_margin,
+        ROUND((AVG(calculated_net_margin) FILTER(WHERE ${knownEconomicsSql("products")}))::numeric,2) average_margin,
         (SELECT COUNT(*)::int FROM repricer_actions WHERE marketplace=$1 AND updated_at>NOW()-INTERVAL '24 hours' AND status='RECONCILED_UNKNOWN') reconciled_unknown_actions_24h
         FROM products WHERE marketplace=$1`,
         [normalizedMarketplace],
       ),
       await client.query(
         `SELECT COALESCE(NULLIF(TRIM(category_name),''),'Kategori Yok') name,COUNT(*)::int count,
-        ROUND(AVG(calculated_net_margin)::numeric,2) margin
+        ROUND((AVG(calculated_net_margin) FILTER(WHERE ${knownEconomicsSql("products")}))::numeric,2) margin
         FROM products
         WHERE marketplace=$1 AND is_active=TRUE AND stock_quantity>0
         GROUP BY COALESCE(NULLIF(TRIM(category_name),''),'Kategori Yok')
@@ -244,7 +247,7 @@ class DashboardRepository {
       await client.query(
         `SELECT barcode,product_name,calculated_net_profit value,calculated_net_margin margin
         FROM products WHERE marketplace=$1 AND is_active=TRUE AND stock_quantity>0
-          AND calculated_net_profit IS NOT NULL
+          AND calculated_net_profit IS NOT NULL AND ${knownEconomicsSql("products")}
         ORDER BY calculated_net_profit DESC LIMIT 7`,
         [normalizedMarketplace],
       ),
@@ -252,6 +255,7 @@ class DashboardRepository {
         `SELECT barcode,product_name,calculated_net_profit value,calculated_net_margin margin,
         CASE WHEN my_price<min_price THEN 'Minimum fiyat altı' WHEN calculated_net_profit<0 THEN 'Zarar' ELSE 'Düşük marj' END reason
         FROM products WHERE marketplace=$1 AND is_active=TRUE AND stock_quantity>0
+          AND ${knownEconomicsSql("products")}
           AND (my_price<min_price OR calculated_net_profit<0 OR calculated_net_margin<5)
         ORDER BY calculated_net_margin ASC LIMIT 7`,
         [normalizedMarketplace],
@@ -337,8 +341,8 @@ class DashboardRepository {
       cost_data_issue: `${sellableProduct} AND p.needs_cost_mapping=TRUE AND p.data_status<>'MAPPING_MISSING'`,
       missing_commission: `${sellableProduct} AND (p.commission_rate IS NULL OR p.commission_rate<=0)`,
       missing_shipping: `${sellableProduct} AND p.calculated_shipping_cost<=0`,
-      loss_products: `${sellableProduct} AND p.calculated_net_profit<0`,
-      below_minimum: `${sellableProduct} AND p.min_price>0 AND p.my_price<p.min_price`,
+      loss_products: `${sellableProduct} AND p.calculated_net_profit<0 AND ${knownEconomicsSql("p")}`,
+      below_minimum: `${sellableProduct} AND p.min_price>0 AND p.my_price<p.min_price AND ${knownEconomicsSql("p")}`,
       buybox_single_seller: `${sellableProduct} AND COALESCE(p.has_multiple_seller,FALSE)=FALSE`,
       buybox_owned: `${sellableProduct} AND COALESCE(p.has_multiple_seller,TRUE)=TRUE AND p.rank=1 AND ${buyboxDataValidSql("p")}`,
       buybox_available: `${sellableProduct} AND ${buyboxActionableSql("p")}`,
@@ -358,7 +362,7 @@ class DashboardRepository {
         `SELECT p.barcode,p.product_name,p.brand,p.category_name,p.is_active,
           p.stock_quantity,p.my_price,p.buybox_price,p.second_price,p.third_price,
           p.rank,p.has_multiple_seller,p.min_price,
-          p.calculated_net_profit,p.calculated_net_margin,p.data_status,
+          p.calculated_net_profit,p.calculated_net_margin,p.data_status,p.data_complete,
           p.auto_update,p.buybox_updated_at,p.needs_cost_mapping,
           p.calculated_product_cost,p.desi,p.calculated_shipping_cost,
           p.packaging_cost,p.service_fee,p.commission_rate,
