@@ -1,5 +1,6 @@
 const { transactionFor } = require("../utils/transaction");
 const { ProductRepository } = require("./product.repository");
+const { returnOwner } = require("./buybox-return");
 const {
   inspectTarget,
   targetInputs,
@@ -254,6 +255,8 @@ class ActionRepository {
         original.marketplace,
         client,
       );
+      const owner = await returnOwner(client, current, original.id);
+      if (!owner) return null;
       const settings = current?.settings;
       if (
         settings?.mode !== "AUTOMATIC" ||
@@ -289,6 +292,7 @@ class ActionRepository {
             economicFingerprint: target.fingerprint,
             targetShipping: target.shipping,
             automaticRecovery: true,
+            returnOwner: owner,
             revertsActionId: original.id,
           },
           expires_at: new Date(Date.now() + 15 * 60000).toISOString(),

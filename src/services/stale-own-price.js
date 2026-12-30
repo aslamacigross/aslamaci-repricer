@@ -1,3 +1,4 @@
+const { assertAutomaticReturn } = require("../repositories/buybox-return");
 const logger = require("../config/logger");
 const { AppError } = require("../utils/errors");
 
@@ -143,6 +144,13 @@ async function assertOrdinaryDispatchSnapshot({
     client,
   );
   const global = await repricer.globalSettings(client);
+  await assertAutomaticReturn(
+    client,
+    action,
+    observed,
+    global,
+    "PRICE_EVIDENCE_CHANGED",
+  );
   if (!observed || dispatchSnapshot(observed, global) !== expected)
     throw new AppError(
       "Fiyat gönderiminden önceki ekonomik veya politika kanıtı değişti",

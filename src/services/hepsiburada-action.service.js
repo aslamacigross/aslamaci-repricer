@@ -1,3 +1,4 @@
+const { assertAutomaticReturn } = require("../repositories/buybox-return");
 const { shippingAt } = require("../domain/shipping-policy");
 const {
   staleUnsentOwnPrice,
@@ -560,6 +561,7 @@ class HepsiburadaActionService {
           "OPEN_ACTION_EXISTS",
         );
       const global = await this.repricer.globalSettings(client);
+      await assertAutomaticReturn(client, locked, product, global);
       const settings = product.settings || {};
       const effectiveSettings = {
         ...settings,

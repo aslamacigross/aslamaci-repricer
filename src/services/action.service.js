@@ -1,3 +1,4 @@
+const { assertAutomaticReturn } = require("../repositories/buybox-return");
 const {
   inspectTarget,
   gapFloor,
@@ -60,6 +61,7 @@ class ActionService {
       client,
     );
     if (!p) throw new AppError("Ürün bulunamadı", 404, "PRODUCT_NOT_FOUND");
+    if (!edit) await assertAutomaticReturn(client, action, p);
     const evidence = inspectTarget(p, p.settings || {}, price);
     if (
       evidence &&
@@ -635,6 +637,7 @@ class ActionService {
           "OPEN_ACTION_EXISTS",
         );
       const global = await this.repricer.globalSettings(client);
+      await assertAutomaticReturn(client, locked, product, global);
       const settings = product.settings || {};
       const effectiveSettings = {
         ...settings,

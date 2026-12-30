@@ -2600,6 +2600,379 @@ for (const m of ["TRENDYOL", "HEPSIBURADA"]) {
   );
 }
 
+// The ownership of a return must survive the queue, not just the outcome read.
+async function returnProbe(m) {
+  await db.query(
+    "UPDATE products SET rank=1,buybox_price=my_price,second_price=970,third_price=990 WHERE marketplace=$1",
+    [m],
+  );
+  const a = await submitted(m, 6);
+  assert.equal(a.action, "FIYAT_ARTIR");
+  assert.equal(+a.rank_before, 1);
+  assert.ok(+a.proposed_price > +a.old_price);
+  provider[m].status = "SUCCESS";
+  provider[m].price = +a.proposed_price;
+  await learning[m].verifyPendingActions(a.id);
+  const info = await actions.get(a.id);
+  assert.equal(info.status, "SUCCESS");
+  assert.equal(posts[m], 1);
+  return info;
+}
+
+for (const m of ["TRENDYOL", "HEPSIBURADA"]) {
+  const reportBoard = async (
+    cols = "rank=2,buybox_price=948,second_price=my_price,buybox_updated_at=NOW()",
+  ) => db.query(`UPDATE products SET ${cols} WHERE marketplace=$1`, [m]);
+  const leader = () =>
+    reportBoard(
+      "rank=1,buybox_price=my_price,second_price=990,buybox_updated_at=NOW()",
+    );
+  const verifiedLoss = async () => {
+    const origin = await returnProbe(m);
+    await reportBoard();
+    const child = await actions.createBuyboxRecovery(origin);
+    assert.equal(String(child.reverts_action_id), String(origin.id));
+    assert.equal(child.status, "PENDING");
+    assert.equal(child.source, "AUTO");
+    assert.equal(child.marketplace, m);
+    assert.equal(+child.proposed_price, +origin.old_price);
+    return { origin, child };
+  };
+  for (const [label, mutate] of [
+    [
+      "no own rank",
+      () => reportBoard("rank=NULL,second_price=NULL,buybox_updated_at=NOW()"),
+    ],
+    [
+      "missing winner",
+      () => reportBoard("buybox_price=NULL,buybox_updated_at=NOW()"),
+    ],
+    [
+      "before listing verification",
+      () => reportBoard("buybox_updated_at=NOW()-interval '10 seconds'"),
+    ],
+    [
+      "future clock",
+      () => reportBoard("buybox_updated_at=NOW()+interval '5 minutes'"),
+    ],
+    ["only the previous winner is observed", leader],
+    ["other offer price", () => reportBoard("my_price=my_price+2")],
+    [
+      "unconfirmed parent",
+      (a) =>
+        db.query("UPDATE repricer_actions SET verified_at=NULL WHERE id=$1", [
+          a.id,
+        ]),
+    ],
+    [
+      "audit outstanding",
+      (a) =>
+        db.query(
+          "UPDATE repricer_actions SET api_response=api_response||'{\"auditPending\":true}'::jsonb WHERE id=$1",
+          [a.id],
+        ),
+    ],
+    [
+      "wrong receipt owner",
+      (a) =>
+        db.query(
+          "UPDATE repricer_actions SET api_response=jsonb_set(api_response,'{dispatchReceipt,actionId}','0'::jsonb) WHERE id=$1",
+          [a.id],
+        ),
+    ],
+    [
+      "no accepted receipt",
+      (a) =>
+        db.query(
+          "UPDATE repricer_actions SET api_response=api_response-'dispatchReceipt' WHERE id=$1",
+          [a.id],
+        ),
+    ],
+    [
+      "independent decision",
+      (a) =>
+        db.query(
+          'UPDATE repricer_actions SET safety_checks=safety_checks||\'{"independent":{"id":1}}\'::jsonb WHERE id=$1',
+          [a.id],
+        ),
+    ],
+    [
+      "floor action",
+      (a) =>
+        db.query(
+          "UPDATE repricer_actions SET action='MIN_FIYATA_TOPARLA' WHERE id=$1",
+          [a.id],
+        ),
+    ],
+    [
+      "edited by user",
+      (a) =>
+        db.query(
+          "UPDATE repricer_actions SET source='MANUAL_EDIT' WHERE id=$1",
+          [a.id],
+        ),
+    ],
+    [
+      "operator switches to manual",
+      () =>
+        db.query(
+          "UPDATE product_settings SET mode='MANUAL' WHERE marketplace=$1",
+          [m],
+        ),
+    ],
+    [
+      "superseding confirmed price",
+      (a) =>
+        actions.create({
+          ...a,
+          idempotency_key: "new-verified-owner",
+          status: "SUCCESS",
+        }),
+    ],
+    [
+      "other marketplace change",
+      () =>
+        db.query(
+          "UPDATE products SET rank=1,my_price=677 WHERE marketplace<>$1",
+          [m],
+        ),
+    ],
+    ...(m === "HEPSIBURADA"
+      ? [
+          [
+            "conflicting seller",
+            () =>
+              reportBoard("buybox_error_code='HB_MERCHANT_IDENTITY_CONFLICT'"),
+          ],
+        ]
+      : []),
+  ]) {
+    test("return evidence " + m + " initial " + label, async () => {
+      const a = await returnProbe(m);
+      await reportBoard();
+      await mutate(a);
+      const result = await actions.createBuyboxRecovery(a);
+      if (label === "other marketplace change")
+        assert.equal(result.status, "PENDING");
+      else assert.equal(result, null);
+      assert.equal(posts.TRENDYOL + posts.HEPSIBURADA, 1);
+      assert.equal((await actions.get(a.id)).status, "SUCCESS");
+    });
+  }
+  for (const w of ["no rank", "lost", "regained"]) {
+    test("return evidence " + m + " at observation " + w, async () => {
+      const a = await returnProbe(m);
+      learning[m].sync.buybox = async () => {
+        if (w === "no rank")
+          await reportBoard(
+            "rank=NULL,buybox_price=948,second_price=NULL,buybox_updated_at=NOW()",
+          );
+        else await reportBoard();
+        return { updatedBarcodes: ["VERIFY"], failed: 0 };
+      };
+      const write = actions.recordOutcome.bind(actions);
+      actions.recordOutcome = async (...args) => {
+        const out = await write(...args);
+        if (w === "regained") await leader();
+        return out;
+      };
+      try {
+        const s = await learning[m].checkOutcomes(5, a.id);
+        assert.equal(s.recoveries, w === "lost" ? 1 : 0);
+        const second = await learning[m].checkOutcomes(5, a.id);
+        assert.equal(second.recoveries, 0);
+        assert.equal(!!(await actions.findReversal(a.id)), w === "lost");
+        assert.equal((await actions.get(a.id)).status, "SUCCESS");
+        assert.equal(posts.TRENDYOL + posts.HEPSIBURADA, 1);
+      } finally {
+        actions.recordOutcome = write;
+      }
+    });
+  }
+  for (const phase of ["approval", "bulk approval", "apply", "final GET"]) {
+    for (const kind of [
+      "won again",
+      "receipt removed",
+      "new receipt same owner",
+      "different owner",
+    ]) {
+      test("return evidence " + m + " " + phase + " " + kind, async () => {
+        const { origin, child } = await verifiedLoss();
+        const mutate = async () => {
+          if (kind === "won again") return leader();
+          if (kind === "receipt removed")
+            return db.query(
+              "UPDATE repricer_actions SET api_response=api_response-'dispatchReceipt' WHERE id=$1",
+              [origin.id],
+            );
+          if (kind === "different owner")
+            return actions.create({
+              ...origin,
+              idempotency_key: "superseding-owner",
+              status: "SUCCESS",
+            });
+          const key = m === "TRENDYOL" ? "batchId" : "uploadId";
+          return db.query(
+            `UPDATE repricer_actions SET batch_id='CHANGED', api_response=jsonb_set(api_response,'{dispatchReceipt,${key}}','"CHANGED"'::jsonb) WHERE id=$1`,
+            [origin.id],
+          );
+        };
+        if (phase === "approval" || phase === "bulk approval") {
+          await mutate();
+          const commit =
+            phase === "approval"
+              ? approval.approve(child.id, "system")
+              : approval.approveMany([child.id], "system");
+          await assert.rejects(commit, { code: "STALE_PREVIEW" });
+          assert.equal((await actions.get(child.id)).status, "PENDING");
+        } else {
+          await approval.approve(child.id, "system");
+          if (phase === "apply") await mutate();
+          else provider[m].onRead = mutate;
+          await assert.rejects(executors[m].apply(child.id, "system"), {
+            code:
+              phase === "apply" ? "STALE_PREVIEW" : "PRICE_EVIDENCE_CHANGED",
+          });
+          const end = await actions.get(child.id);
+          assert.equal(end.sent_at, null);
+          assert.equal(end.batch_id, null);
+          assert.ok(!end.api_response?.dispatchReceipt);
+          if (phase === "final GET") assert.equal(end.status, "STALE");
+        }
+        assert.equal(posts.TRENDYOL + posts.HEPSIBURADA, 1);
+        assert.equal((await actions.get(origin.id)).status, "SUCCESS");
+      });
+    }
+  }
+  test(
+    "return evidence " + m + " legacy child needs new automatic evaluation",
+    async () => {
+      const { origin, child } = await verifiedLoss();
+      await db.query(
+        "UPDATE repricer_actions SET safety_checks=safety_checks-'returnOwner' WHERE id=$1",
+        [child.id],
+      );
+      await assert.rejects(approval.approve(child.id, "system"), {
+        code: "STALE_PREVIEW",
+      });
+      assert.equal((await actions.get(origin.id)).status, "SUCCESS");
+      assert.equal(posts[m], 1);
+    },
+  );
+  test(
+    "return evidence " +
+      m +
+      " deliberate manual edit keeps the existing user path",
+    async () => {
+      const { origin, child } = await verifiedLoss();
+      await leader();
+      const updated = await approval.editAndApprove(
+        child.id,
+        { proposedPrice: +child.proposed_price, reason: "operator set price" },
+        "explicit-operator",
+      );
+      assert.equal(updated.source, "MANUAL_EDIT");
+      assert.equal(updated.status, "APPROVED");
+      assert.equal((await actions.get(origin.id)).status, "SUCCESS");
+      assert.equal(posts[m], 1);
+    },
+  );
+  for (const during of [
+    "expired",
+    "child changed",
+    "parent audit",
+    "parent status",
+    "claim changed",
+    "rank removed",
+    "hold",
+    "different merchant",
+  ]) {
+    if (during === "different merchant" && m !== "HEPSIBURADA") continue;
+    test("return evidence " + m + " application race " + during, async () => {
+      const { origin, child } = await verifiedLoss();
+      await db.query(
+        "INSERT INTO system_settings(key,value) VALUES('buybox_max_age_minutes','1')",
+      );
+      await approval.approve(child.id, "system");
+      provider[m].onRead = async () => {
+        if (during === "expired") Date.now = () => realNow() + 65000;
+        if (during === "child changed")
+          await db.query(
+            "UPDATE repricer_actions SET reverts_action_id=NULL WHERE id=$1",
+            [child.id],
+          );
+        if (during === "parent audit")
+          await db.query(
+            "UPDATE repricer_actions SET api_response=api_response||'{\"auditPending\":true}'::jsonb WHERE id=$1",
+            [origin.id],
+          );
+        if (during === "parent status")
+          await db.query(
+            "UPDATE repricer_actions SET status='REVERTED' WHERE id=$1",
+            [origin.id],
+          );
+        if (during === "claim changed")
+          await db.query(
+            "UPDATE repricer_actions SET safety_checks=safety_checks-'returnOwner' WHERE id=$1",
+            [child.id],
+          );
+        if (during === "rank removed")
+          await reportBoard("rank=NULL,buybox_updated_at=NOW()");
+        if (during === "hold")
+          await db.query(
+            "UPDATE product_settings SET mode='MANUAL' WHERE marketplace=$1",
+            [m],
+          );
+        if (during === "different merchant")
+          await reportBoard(
+            "buybox_error_code='HB_MERCHANT_IDENTITY_CONFLICT'",
+          );
+      };
+      try {
+        await assert.rejects(executors[m].apply(child.id, "system"), {
+          code: "PRICE_EVIDENCE_CHANGED",
+        });
+      } finally {
+        Date.now = realNow;
+      }
+      const r = await actions.get(child.id);
+      assert.equal(r.status, "STALE");
+      assert.equal(r.sent_at, null);
+      assert.ok(!r.api_response?.dispatchReceipt);
+      assert.equal(
+        (await actions.get(origin.id)).status,
+        during === "parent status" ? "REVERTED" : "SUCCESS",
+      );
+      assert.equal(posts.TRENDYOL + posts.HEPSIBURADA, 1);
+    });
+  }
+  test(
+    "return evidence " +
+      m +
+      " after reobservation, one owner, one mock reversal",
+    async () => {
+      const { origin, child } = await verifiedLoss();
+      await approval.approve(child.id, "system");
+      await reportBoard();
+      const results = await Promise.allSettled(
+        [1, 2].map(() => executors[m].apply(child.id, "system")),
+      );
+      assert.equal(results.filter((s) => s.status === "fulfilled").length, 1);
+      assert.equal(posts[m], 2);
+      const sent = await actions.get(child.id);
+      assert.ok(sent.batch_id);
+      assert.notEqual(sent.batch_id, origin.batch_id);
+      assert.equal((await actions.get(origin.id)).status, "SUCCESS");
+      provider[m].status = "SUCCESS";
+      provider[m].price = +child.proposed_price;
+      await learning[m].verifyPendingActions(child.id);
+      assert.equal((await actions.get(child.id)).status, "SUCCESS");
+      assert.equal((await actions.get(origin.id)).status, "REVERTED");
+      assert.equal(posts.TRENDYOL + posts.HEPSIBURADA, 2);
+    },
+  );
+}
+
 async function verifiedProbe(marketplace) {
   const parent = await actions.create({
     marketplace,
@@ -2621,7 +2994,9 @@ async function verifiedProbe(marketplace) {
   });
   await db.query(
     `UPDATE repricer_actions SET applied_price=944, sent_at=NOW()-interval '6 minutes',
-     verified_at=NOW()-interval '5 minutes',batch_id='TEST-PROBE' WHERE id=$1`,
+     verified_at=NOW()-interval '5 minutes',batch_id='TEST-PROBE',
+     api_response=jsonb_build_object('dispatchReceipt',jsonb_build_object(
+       CASE marketplace WHEN 'TRENDYOL' THEN 'batchId' ELSE 'uploadId' END,'TEST-PROBE','actionId',id,'outcome','ACCEPTED')) WHERE id=$1`,
     [parent.id],
   );
   return actions.get(parent.id);
