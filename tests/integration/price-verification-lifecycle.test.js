@@ -4345,3 +4345,321 @@ for (const m of ["TRENDYOL", "HEPSIBURADA"]) {
     },
   );
 }
+
+// Reproduce two simultaneous gate tickets during the exact own-listing GET.
+// A logged intention is not a provider submission.
+async function busyChild() {
+  const m = "HEPSIBURADA";
+  const {
+    AuditRepository,
+  } = require("../../src/repositories/audit.repository");
+  const audit = new AuditRepository(db);
+  await db.query("DELETE FROM audit_logs WHERE entity_type='repricer_action'");
+  approval.audit = audit;
+  executors[m].audit = audit;
+  const setup = await recoverySetup(m);
+  hbStage5Quote(m);
+  executors[m].hepsiburada.priceUploadMerchantScope = () => "isolated";
+  const id = await setup.generateNew();
+  let active, release, entered;
+  const enteredPromise = new Promise((r) => {
+    entered = r;
+  });
+  const released = new Promise((r) => {
+    release = r;
+  });
+  provider[m].onRead = async () => {
+    active = gate.run("other-worker", "TRENDYOL", async () => {
+      entered();
+      await released;
+    });
+    await enteredPromise;
+  };
+  try {
+    await assert.rejects(executors[m].apply(id, "system"), {
+      code: "DISPATCH_BUSY",
+    });
+  } finally {
+    delete provider[m].onRead;
+    release();
+    await active;
+  }
+  const blocked = await actions.get(id);
+  assert.equal(blocked.status, "FAILED");
+  assert.equal(blocked.error, "DISPATCH_BUSY");
+  assert.deepEqual(Object.keys(blocked.api_response), ["hbUploadScope"]);
+  assert.equal(blocked.sent_at, null);
+  assert.equal(posts[m], 0);
+  return { ...setup, m, id, blocked };
+}
+
+test("Unsent HB: busy gate, restart and fresh independent decision without reusing a claim", async () => {
+  const { advance, tick, old, create, id, m, blocked, scope } =
+    await busyChild();
+  repricer.independent = create();
+  assert.equal((await gate.status()).tickets.length, 0);
+  advance();
+  const steps = await Promise.all([
+    repricer.independent.tick(scope),
+    create().tick(scope),
+  ]);
+  assert.deepEqual(steps.map((q) => q.status).sort(), [
+    "NOT_DUE",
+    "OBSERVE_AGAIN",
+  ]);
+  assert.equal(await tick(), undefined);
+  advance();
+  const answer = await tick();
+  assert.equal(answer.status, "CREATED");
+  const next = await actions.get(answer.id);
+  assert.notEqual(next.id, blocked.id);
+  assert.equal(next.status, "PENDING");
+  assert.equal(next.approved_by, null);
+  assert.notEqual(next.idempotency_key, blocked.idempotency_key);
+  assert.equal(+next.proposed_price, 600);
+  assert.equal(next.safety_checks.independent.parent, +old.id);
+  assert.equal(posts[m], 0);
+  await approval.approve(next.id, "system");
+  await executors[m].apply(next.id, "system");
+  assert.equal(posts[m], 1);
+  assert.equal((await actions.get(next.id)).status, "AWAITING_RESULT");
+  advance();
+  assert.equal((await tick()).status, "OTHER_OWNER_OR_DEBT");
+  provider[m].status = "SUCCESS";
+  provider[m].price = 600;
+  await learning[m].verifyPendingActions(next.id);
+  assert.equal((await actions.get(next.id)).status, "SUCCESS");
+  assert.deepEqual(await actions.get(id), blocked);
+  assert.equal((await actions.get(old.id)).status, "SENDING");
+  assert.equal(posts[m], 1);
+});
+
+const failedHold = {
+  "batch without receipt":
+    "update repricer_actions set batch_id='late' where id=$1",
+  "receipt without batch":
+    'update repricer_actions set api_response=api_response||\'{"dispatchReceipt":{"outcome":"ACCEPTED"}}\' where id=$1',
+  "uncertain response":
+    'update repricer_actions set api_response=api_response||\'{"dispatch":{"outcome":"UNKNOWN"}}\' where id=$1',
+  "ambiguous empty receipt":
+    "update repricer_actions set api_response=api_response||'{\"dispatchReceipt\":null}' where id=$1",
+  verification: "update repricer_actions set verified_at=now() where id=$1",
+  "sent time": "update repricer_actions set sent_at=now() where id=$1",
+  "audit debt":
+    "update repricer_actions set api_response=api_response||'{\"auditPending\":true}' where id=$1",
+  "provider error": "update repricer_actions set error='TIMEOUT' where id=$1",
+  "other account":
+    'update repricer_actions set api_response=\'{"hbUploadScope":"OTHER"}\' where id=$1',
+  reversal:
+    "update repricer_actions set reverts_action_id=(select id from repricer_actions where status='SENDING' limit 1) where id=$1",
+  "wrong key":
+    "update repricer_actions set idempotency_key='OTHER' where id=$1",
+  "other approval":
+    "update repricer_actions set approved_by='someone' where id=$1",
+  "final GET price was different":
+    "update repricer_actions set market_price_before=old_price+1 where id=$1",
+  "not an exact floor":
+    "update repricer_actions set proposed_price=proposed_price+1 where id=$1",
+  "missing failed audit":
+    "delete from audit_logs where action='HB_PRICE_ACTION_FAILED' and entity_id=$1::text",
+  "wrong failure code":
+    "update audit_logs set after_data='{\"code\":\"NETWORK\"}' where action='HB_PRICE_ACTION_FAILED' and entity_id=$1::text",
+  "generic catch is not evidence":
+    'update audit_logs set after_data=\'{"status":"FAILED","code":"DISPATCH_BUSY"}\' where action=\'HB_PRICE_ACTION_FAILED\' and entity_id=$1::text',
+  "audit with owner drift":
+    "update audit_logs set actor='other' where action='HB_PRICE_DISPATCH_INTENT' and entity_id=$1::text",
+  "approval audit drift":
+    "update audit_logs set before_data='{}' where action='REPRICER_ACTION_APPROVED' and entity_id=$1::text",
+  "missing intent":
+    "delete from audit_logs where action='HB_PRICE_DISPATCH_INTENT' and entity_id=$1::text",
+  "extra conflicting evidence":
+    "insert into audit_logs(actor,action,entity_type,entity_id,created_at) select 'system','HB_PRICE_ACTION_SENT','repricer_action',id::text,created_at from repricer_actions where id=$1",
+  "review taken by other owner":
+    "update system_settings set value=value||'{\"intent\":\"other\"}' where value->>'child'=$1::text",
+};
+for (const [name, sql] of Object.entries(failedHold))
+  test("Unsent HB: hold " + name, async () => {
+    const { advance, tick, id, m } = await busyChild();
+    assert.equal((await db.query(sql, [id])).rowCount, 1);
+    let reads = 0;
+    provider[m].onRead = async () => {
+      reads++;
+    };
+    advance();
+    const result = await tick();
+    assert.equal(result?.status, "OTHER_OWNER_OR_DEBT");
+    assert.equal(reads, 0);
+    assert.equal(posts[m], 0);
+  });
+
+test("Unsent HB: old receipt arriving during the second read stops a new child", async () => {
+  const { advance, tick, old, m } = await busyChild();
+  advance();
+  assert.equal((await tick()).status, "OBSERVE_AGAIN");
+  advance();
+  provider[m].onRead = () =>
+    db.query("update repricer_actions set batch_id='old' where id=$1", [
+      old.id,
+    ]);
+  assert.equal((await tick()).status, "HISTORY_CHANGED");
+  assert.equal(posts[m], 0);
+});
+test("Unsent HB: current mapping and settings are required even after a proven non-send", async () => {
+  const { advance, tick, m } = await busyChild();
+  advance();
+  assert.equal((await tick()).status, "OBSERVE_AGAIN");
+  await db.query(
+    "UPDATE product_settings SET mode='MANUAL' WHERE marketplace=$1",
+    [m],
+  );
+  advance();
+  assert.equal((await tick()).status, "NOT_ELIGIBLE");
+  await db.query(
+    "UPDATE product_settings SET mode='AUTOMATIC' WHERE marketplace=$1",
+    [m],
+  );
+  await db.query(
+    "UPDATE product_cost_mappings SET quantity=2 WHERE barcode='VERIFY'",
+  );
+  advance();
+  assert.equal((await tick()).status, "RECIPE_CHANGED");
+  assert.equal(posts[m], 0);
+});
+test("Unsent HB: a listing already back above the floor, no speculative price decrease", async () => {
+  const { advance, tick, m } = await busyChild();
+  await db.query(
+    "UPDATE products SET my_price=650,buybox_price=650,rank=1 WHERE marketplace=$1",
+    [m],
+  );
+  provider[m].price = 650;
+  for (let i = 0; i < 2; i++) {
+    advance();
+    assert.equal((await tick()).status, "RECOVERY_FLOOR_ONLY");
+  }
+  assert.equal(posts[m], 0);
+});
+test("Unsent HB: observation budget is not reset and a closed gate stays closed", async () => {
+  const { advance, tick, m } = await busyChild();
+  await gate.setClosed(true);
+  for (let i = 0; i < 6; i++) {
+    advance();
+    assert.equal((await tick()).status, "DISPATCH_BUSY");
+  }
+  await gate.setClosed(false);
+  advance();
+  assert.equal(await tick(), undefined);
+  assert.equal(posts[m], 0);
+});
+test("Unsent HB: second UNKNOWN and subsequent restart stay blocked", async () => {
+  const { advance, generateNew, m, old, create, tick } = await busyChild();
+  advance();
+  const next = await generateNew();
+  provider[m].postError = true;
+  await assert.rejects(executors[m].apply(next, "system"), {
+    code: "HB_SUBMISSION_OUTCOME_UNKNOWN",
+  });
+  assert.equal((await actions.get(next)).status, "SENDING");
+  repricer.independent = create();
+  advance();
+  assert.equal((await tick()).status, "OTHER_OWNER_OR_DEBT");
+  assert.equal(posts[m], 1);
+  assert.equal((await actions.get(old.id)).status, "SENDING");
+});
+test("Unsent HB: new child cannot pass an old late receipt at final confirmation", async () => {
+  const { advance, id, generateNew, m } = await busyChild();
+  advance();
+  const next = await generateNew();
+  provider[m].onRead = () =>
+    db.query(
+      'update repricer_actions set api_response=api_response||\'{"dispatchReceipt":{"outcome":"ACCEPTED"}}\' where id=$1',
+      [id],
+    );
+  await assert.rejects(executors[m].apply(next, "system"), {
+    code: "OTHER_OWNER_OR_DEBT",
+  });
+  assert.equal(posts[m], 0);
+});
+
+test("Unsent HB: a different product card cannot inherit the old scope", async () => {
+  const { m, advance, tick } = await busyChild();
+  await db.query("UPDATE products SET hb_sku='HB-OTHER' WHERE marketplace=$1", [
+    m,
+  ]);
+  advance();
+  assert.equal((await tick()).status, "LISTING_IDENTITY");
+  assert.equal(posts[m], 0);
+});
+test("Unsent HB: changing economics invalidate both observations and increase only to the current floor", async () => {
+  const { advance, tick, m, blocked } = await busyChild();
+  advance();
+  assert.equal((await tick()).status, "OBSERVE_AGAIN");
+  await db.query(
+    "UPDATE products SET min_price=650, calculated_min_price=650, target_profit=60 WHERE marketplace=$1",
+    [m],
+  );
+  await db.query(
+    "UPDATE product_settings SET minimum_profit_tl=60 WHERE marketplace=$1",
+    [m],
+  );
+  advance();
+  assert.equal((await tick()).status, "OBSERVE_AGAIN");
+  advance();
+  const next = await tick();
+  assert.equal(next.status, "CREATED");
+  const pending = await actions.get(next.id);
+  assert.equal(pending.action, "MIN_FIYATA_TOPARLA");
+  assert.equal(+pending.proposed_price, 650);
+  assert.notEqual(pending.idempotency_key, blocked.idempotency_key);
+  await approval.approve(next.id, "system");
+  await executors[m].apply(next.id, "system");
+  assert.equal(posts[m], 1);
+});
+test("Unsent HB: cooldown and reservation still apply at final dispatch", async () => {
+  const { advance, generateNew, m } = await busyChild();
+  advance();
+  const next = await generateNew();
+  provider[m].onRead = () =>
+    executors[m].uploadBackpressure.recordRateLimit({ retryAfterMs: 90000 });
+  await assert.rejects(executors[m].apply(next, "system"), {
+    code: "HB_UPLOAD_CAPACITY_DEFERRED",
+  });
+  assert.equal(posts[m], 0);
+});
+test("Unsent HB: a new owner after a failed child blocks independent reassessment", async () => {
+  const { advance, tick, m } = await busyChild();
+  await db.query(
+    "INSERT INTO repricer_actions(marketplace,barcode,old_price,proposed_price,status,source,action,idempotency_key) VALUES ($1,'VERIFY',550,600,'SENDING','AUTO','MIN_FIYATA_TOPARLA','second-owner')",
+    [m],
+  );
+  advance();
+  assert.equal((await tick()).status, "OTHER_OWNER_OR_DEBT");
+  assert.equal(posts[m], 0);
+});
+test("Unsent HB: aborted failure audit leaves the in-flight reservation and blocks any new attempt", async () => {
+  const {
+    AuditRepository,
+  } = require("../../src/repositories/audit.repository");
+  const audit = new AuditRepository(db),
+    m = "HEPSIBURADA";
+  approval.audit = audit;
+  const { advance, tick, generateNew } = await recoverySetup(m);
+  hbStage5Quote(m);
+  const exec = executors[m];
+  exec.hepsiburada.priceUploadMerchantScope = () => "isolated";
+  const id = await generateNew();
+  exec.audit = {
+    record: (entry, c) => {
+      if (entry.action === "HB_PRICE_ACTION_FAILED")
+        throw new Error("no audit");
+      return audit.record(entry, c);
+    },
+  };
+  provider[m].onRead = () => {
+    throw Object.assign(new Error("DISPATCH_BUSY"), { code: "DISPATCH_BUSY" });
+  };
+  await assert.rejects(exec.apply(id, "system"), /no audit/);
+  assert.equal((await actions.get(id)).status, "SENDING");
+  advance();
+  assert.equal((await tick()).status, "OTHER_OWNER_OR_DEBT");
+  assert.equal(posts[m], 0);
+});

@@ -1,5 +1,6 @@
 const { exactFloorRepair } = require("../domain/recovery-floor");
 const { createHash } = require("node:crypto");
+const { provenUnsent } = require("./independent-unsent");
 const { env } = require("../config/env");
 const { AppError } = require("../utils/errors");
 const {
@@ -21,6 +22,8 @@ const hold = (value, code) => {
 const HB = "HEPSIBURADA";
 const name = (s) =>
   "r4c_review_" + digest([s.marketplace, s.barcode, s.merchant, s.actionId]);
+const decisionKey = (s, last, fp) =>
+  digest(["R4C_1", "MIN_FIYATA_TOPARLA", name(s), last, fp]);
 const minute = 60000;
 const observationWindow = (marketplace) =>
   (marketplace === HB ? 20 : 5) * minute;
@@ -145,8 +148,32 @@ class IndependentDispatch {
       )
     ).rows;
     hold(more.length < 20, "REVIEW_REQUIRED");
-    for (const a of more) {
+    for (const [i, a] of more.entries()) {
       if (String(a.id) === String(child?.id)) continue;
+      if (
+        a.status === "FAILED" &&
+        s.marketplace === HB &&
+        a.safety_checks?.independent
+      ) {
+        const intent = decisionKey(
+          s,
+          more[i + 1]?.id || null,
+          a.safety_checks.independent.fp,
+        );
+        hold(
+          await provenUnsent(c, {
+            row: a,
+            scope: s,
+            intent,
+            merchantScope: this.hepsiburada?.priceUploadMerchantScope?.(),
+            reviewKey: i === 0 ? name(s) : null,
+          }),
+          "OTHER_OWNER_OR_DEBT",
+        );
+        // Preserve this id as "last": any new decision needs two observations,
+        // its own fingerprint, fresh approval and a new key. Never retry it.
+        continue;
+      }
       const r = a.api_response?.dispatchReceipt;
       hold(
         a.status === "SUCCESS" &&
@@ -201,6 +228,17 @@ class IndependentDispatch {
         p.target_profit != null,
       "NOT_ELIGIBLE",
     );
+    for (const previous of more) {
+      if (previous.status !== "FAILED") continue;
+      const quote = previous.safety_checks.independent.quote;
+      hold(
+        quote.hbSku &&
+          quote.hbSku === p.hb_sku &&
+          quote.merchantSku &&
+          quote.merchantSku === p.merchant_sku,
+        "LISTING_IDENTITY",
+      );
+    }
     const global = await this.repricer.globalSettings(c);
     const age = this.now() - Date.parse(p.buybox_updated_at);
     hold(global.repricerEnabled && !global.dryRun, "REPRICER_DISABLED");
@@ -579,7 +617,7 @@ class IndependentDispatch {
         await this.save(c, s, { ...z, fp, seen: this.now() });
         return { status: "OBSERVE_AGAIN" };
       }
-      const intent = digest(["R4C_1", "MIN_FIYATA_TOPARLA", name(s), last, fp]);
+      const intent = decisionKey(s, last, fp);
       const input = this.repricer.generationInput(
         v,
         s.marketplace,
