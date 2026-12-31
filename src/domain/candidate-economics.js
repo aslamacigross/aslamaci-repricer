@@ -1,4 +1,5 @@
 const { createHash } = require("node:crypto");
+const { tariffVersionSQL, tariffPeriod } = require("./trendyol-tariff");
 const { shippingAt } = require("./shipping-policy");
 const {
   calculateNetProfit,
@@ -13,6 +14,7 @@ const carrierSQL = `COALESCE((SELECT NULLIF(value #>> '{}','') FROM system_setti
  (SELECT NULLIF(value #>> '{}','') FROM system_settings WHERE key='default_carrier'),
  '${String(env.defaultCarrier).replaceAll("'", "''")}')`;
 const tariffSQL = `${carrierSQL} AS tariff_carrier,
+ CASE WHEN p.marketplace='TRENDYOL' THEN ${tariffVersionSQL} END AS tariff_version,
  (SELECT jsonb_agg(jsonb_build_array(m.cost_item_code,m.quantity,m.effective_unit_cost,ci.unit_cost,ci.unit_desi) ORDER BY m.id)
     FROM product_cost_mappings m LEFT JOIN cost_items ci ON ci.item_code=m.cost_item_code
     WHERE m.marketplace=p.marketplace AND m.barcode=p.barcode) AS economic_recipe,
@@ -52,8 +54,11 @@ function inspectTarget(p, s, price) {
   ))
     failures.push("COST_INCOMPLETE");
   if (
+    (p.marketplace === "TRENDYOL" &&
+      tariffPeriod(p.tariff_version).serviceFee != null &&
+      tariffPeriod(p.tariff_version).serviceFee !== +p.service_fee) ||
     toMoneyMinor(shippingAt(p, p.my_price)) !==
-    toMoneyMinor(p.calculated_shipping_cost)
+      toMoneyMinor(p.calculated_shipping_cost)
   )
     failures.push("TARIFF_CHANGED");
   if (
@@ -70,7 +75,9 @@ function inspectTarget(p, s, price) {
   const fingerprint = createHash("sha256")
     .update(
       JSON.stringify([
-        "T2-HB12",
+        p.marketplace === "TRENDYOL" && p.tariff_version
+          ? "T2-" + p.tariff_version
+          : "T2-HB12",
         p.marketplace,
         p.barcode,
         p.hb_sku,
@@ -118,6 +125,7 @@ function gapFloor(p, s, minimum) {
     ...x,
     shippingCost: +p.standard_shipping,
     carrier: p.tariff_carrier,
+    tariffVersion: p.tariff_version,
     desi: p.desi,
     lowerPrice: start,
     upperPrice: s.maximum_price > 0 ? +s.maximum_price : Infinity,

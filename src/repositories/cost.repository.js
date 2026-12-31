@@ -1,3 +1,4 @@
+const { tariffVersionSQL } = require("../domain/trendyol-tariff");
 const { AppError } = require("../utils/errors");
 const {
   decimalToInteger,
@@ -1003,7 +1004,7 @@ class CostRepository {
   async shipping(marketplace = "TRENDYOL") {
     const [rates, barems, packaging] = await Promise.all([
       this.db.query(
-        "SELECT * FROM shipping_costs WHERE marketplace=$1 ORDER BY carrier,desi_kg",
+        `SELECT *${marketplace === "TRENDYOL" ? `, ${tariffVersionSQL} AS tariff_version` : ""} FROM shipping_costs WHERE marketplace=$1 ORDER BY carrier,desi_kg`,
         [marketplace],
       ),
       this.db.query(

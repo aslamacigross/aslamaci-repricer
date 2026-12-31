@@ -1,34 +1,41 @@
 const {
-  decimalToInteger,
-  integerToDecimal,
-  divideRounded,
-} = require("../utils/numbers");
-const table = require("../../data/trendyol-table2.json");
-const gross = (n) =>
-  integerToDecimal(divideRounded(decimalToInteger(n, 2) * 6n, 5n), 2);
-const rates = Object.fromEntries(
-  Object.entries(table.net).map(([carrier, net]) => [carrier, net.map(gross)]),
-);
+  tariffPeriod,
+  tableRate,
+  standardCharge,
+  heavyCharge,
+} = require("./trendyol-tariff");
 
 // A single domestic outbound listing is modelled as one package. Historical
 // baskets, returns and international charges must not be inferred from it.
-function table2({ marketplace, carrier, desi, eligible = true }) {
+function table2({
+  marketplace,
+  carrier,
+  desi,
+  eligible = true,
+  tariffVersion,
+}) {
   if (
     marketplace !== "TRENDYOL" ||
     !eligible ||
     !(desi > 0 && Math.ceil(desi) <= 10)
   )
     return null;
+  const { rates } = tariffPeriod(tariffVersion);
   return Object.hasOwn(rates, carrier) ? rates[carrier] : null;
 }
 function band(input) {
   const pair = table2(input);
-  if (!pair || input.salePrice == null || !(input.salePrice >= 0)) return null;
-  const price = decimalToInteger(input.salePrice, 2);
-  return price < 20000n ? pair[0] : price < 35000n ? pair[1] : null;
+  if (!pair) return null;
+  return tableRate(pair, input.salePrice, tariffPeriod(input.tariffVersion));
+}
+function standardFor(input) {
+  const base = Number(input.standardShipping ?? input.shippingCost);
+  return input.marketplace === "TRENDYOL" && input.tariffVersion
+    ? standardCharge(base, input.carrier, input.desi, input.tariffVersion)
+    : base;
 }
 function priceShipping(input) {
-  const standard = Number(input.standardShipping ?? input.shippingCost);
+  const standard = standardFor(input);
   return standard > 0 && Number.isFinite(standard)
     ? (band(input) ?? standard)
     : 0;
@@ -39,6 +46,7 @@ function shippingAt(p, salePrice) {
   return priceShipping({
     marketplace: p.marketplace,
     carrier: p.tariff_carrier,
+    tariffVersion: p.tariff_version,
     desi: p.desi,
     standardShipping: p.standard_shipping,
     salePrice,
@@ -46,7 +54,8 @@ function shippingAt(p, salePrice) {
 }
 // Build parameter-only numeric expressions from the very same checked table.
 // No request values are interpolated.
-function bandSQL(i) {
+function bandSQL(i, version) {
+  const { rates } = tariffPeriod(version);
   return (
     "(CASE $1::text " +
     Object.entries(rates)
@@ -62,4 +71,25 @@ function bandSQL(i) {
     " END)"
   );
 }
-module.exports = { table2, band, priceShipping, shippingAt, bandSQL };
+// The PDF has a separate outbound surcharge from 100 desi on five carriers.
+function standardSQL(carrier, version) {
+  if (!version) return "COALESCE(sc.cost_inc_vat,0)";
+  const charge = heavyCharge(carrier, 100, version);
+  const {
+    carriers,
+    rows,
+  } = require("../../data/trendyol-shipping-2027-01-04.json");
+  if (!carriers.includes(carrier)) return "0::numeric";
+  const column = carriers.indexOf(carrier) + 1;
+  const max = rows.findLast((row) => row[column] != null)[0];
+  return `CASE WHEN sc.cost_inc_vat>0 AND sc.desi_kg BETWEEN 1 AND ${max} THEN sc.cost_inc_vat+CASE WHEN sc.desi_kg>=100 THEN ${charge.toFixed(2)} ELSE 0 END ELSE 0::numeric END`;
+}
+module.exports = {
+  table2,
+  band,
+  priceShipping,
+  shippingAt,
+  bandSQL,
+  standardFor,
+  standardSQL,
+};

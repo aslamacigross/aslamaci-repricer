@@ -52,6 +52,7 @@ class ShippingService {
         desi: dimensionalWeight,
         salePrice,
         eligible,
+        tariffVersion: selectedRate?.tariff_version,
       }) != null;
     const warnings = [];
     if (!shippingCost) warnings.push("SHIPPING_RATE_MISSING");

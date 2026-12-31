@@ -1,4 +1,9 @@
-const { bandSQL } = require("../domain/shipping-policy");
+const {
+  tariffPeriod,
+  tariffVersionSQL,
+  standardRates,
+} = require("../domain/trendyol-tariff");
+const { bandSQL, standardSQL } = require("../domain/shipping-policy");
 const { blockedGratisCostSql } = require("../domain/gratis-purchasing");
 const { AppError } = require("../utils/errors");
 const { env } = require("../config/env");
@@ -89,23 +94,42 @@ class CostEngineService {
            'default_carrier','service_fee',
            'default_carrier_trendyol','default_carrier_hepsiburada',
            'service_fee_trendyol','service_fee_hepsiburada'
-         )`,
+         )${normalizedMarketplace === "TRENDYOL" ? ` UNION ALL SELECT 'ty_dates',to_jsonb(${tariffVersionSQL})` : ""}`,
       )
     ).rows;
     const settings = Object.fromEntries(
       stored.map((row) => [row.key, row.value]),
     );
+    const calendar = tariffPeriod(
+      normalizedMarketplace === "TRENDYOL" ? settings.ty_dates : null,
+    );
+    const { version, lower, upper } = calendar;
     const params = [
       settings[`default_carrier_${normalizedMarketplace.toLowerCase()}`] ||
         settings.default_carrier ||
         env.defaultCarrier,
-      Number(
-        settings[`service_fee_${normalizedMarketplace.toLowerCase()}`] ??
-          settings.service_fee ??
-          env.defaultServiceFee,
-      ),
+      calendar.serviceFee ??
+        Number(
+          settings[`service_fee_${normalizedMarketplace.toLowerCase()}`] ??
+            settings.service_fee ??
+            env.defaultServiceFee,
+        ),
       normalizedMarketplace,
     ];
+    const feeSQL =
+      calendar.serviceFee != null
+        ? "$2::numeric"
+        : "COALESCE(p.service_fee,$2)";
+    const baseSQL = standardSQL(params[0], version);
+    // A stale standard rate invalidates band pricing as well, including cheap
+    // parcels where the wrong base would otherwise be invisible until a raise.
+    const verifiedBase =
+      version && Object.hasOwn(standardRates, params[0])
+        ? `AND x.cost_inc_vat=(ARRAY[${standardRates[params[0]]
+            .slice(1)
+            .map((v) => (v == null ? "NULL" : v.toFixed(2)))
+            .join(",")}]::numeric[])[x.desi_kg::int]`
+        : "";
     // Concurrent writes can change the price, recipe and target while UPDATE
     // waits on a row lock. Reject the old input revision. Re-read only the
     // conflicting keys with a fresh statement snapshot, bounded under churn.
@@ -132,9 +156,9 @@ class CostEngineService {
       ), calculated AS (
         SELECT p.marketplace,p.barcode,p.xmin AS input_version,COALESCE(mt.product_cost,0) product_cost,
           CEIL(COALESCE(p.manual_desi_override,mt.total_desi,0)) total_desi,
-          COALESCE(sc.cost_inc_vat,0) standard_shipping,
-          CASE WHEN p.marketplace='TRENDYOL' AND sc.cost_inc_vat>0 AND sc.desi_kg BETWEEN 1 AND 10 THEN ${bandSQL(0)} END AS low_rate,
-          CASE WHEN p.marketplace='TRENDYOL' AND sc.cost_inc_vat>0 AND sc.desi_kg BETWEEN 1 AND 10 THEN ${bandSQL(1)} END AS mid_rate,
+          ${baseSQL} standard_shipping,
+          CASE WHEN p.marketplace='TRENDYOL' AND sc.cost_inc_vat>0 AND sc.desi_kg BETWEEN 1 AND 10 THEN ${bandSQL(0, version)} END AS low_rate,
+          CASE WHEN p.marketplace='TRENDYOL' AND sc.cost_inc_vat>0 AND sc.desi_kg BETWEEN 1 AND 10 THEN ${bandSQL(1, version)} END AS mid_rate,
           COALESCE(pr.packaging_cost,0) packaging_cost,
           pr.id packaging_rule_id,pr.profile_name packaging_profile_name,
           pr.rule_scope packaging_rule_source,
@@ -146,7 +170,7 @@ class CostEngineService {
         LEFT JOIN LATERAL(
           SELECT * FROM shipping_costs x
           WHERE x.marketplace=p.marketplace AND x.carrier=$1
-            AND x.desi_kg=CEIL(COALESCE(p.manual_desi_override,mt.total_desi,0)) LIMIT 1
+            AND x.desi_kg=CEIL(COALESCE(p.manual_desi_override,mt.total_desi,0)) ${verifiedBase} LIMIT 1
         ) sc ON TRUE
         LEFT JOIN LATERAL(
           SELECT * FROM packaging_rules x WHERE(
@@ -170,8 +194,8 @@ class CostEngineService {
       ), economics AS (
         SELECT c.*,p.marketplace='HEPSIBURADA' AS hb,
           ROUND(p.my_price*p.commission_rate/100,2) AS net,
-          COALESCE(CASE WHEN p.my_price>=0 AND p.my_price<200 THEN low_rate WHEN p.my_price>=200 AND p.my_price<350 THEN mid_rate END,standard_shipping) shipping_cost,
-          (c.product_cost+c.standard_shipping+c.packaging_cost+COALESCE(p.service_fee,$2)+COALESCE(p.target_profit,0)) AS required,
+          COALESCE(CASE WHEN p.my_price>=0 AND p.my_price<${lower} THEN low_rate WHEN p.my_price>=${lower} AND p.my_price<${upper} THEN mid_rate END,standard_shipping) shipping_cost,
+          (c.product_cost+c.standard_shipping+c.packaging_cost+${feeSQL}+COALESCE(p.target_profit,0)) AS required,
           (1-p.commission_rate*0.012) AS margin, p.commission_rate AS sku_rate
         FROM calculated c JOIN products p USING(marketplace,barcode)
       ), priced AS (
@@ -188,8 +212,8 @@ class CostEngineService {
           SELECT MIN(candidate) FROM (
             SELECT fee, ceiling_price, GREATEST(floor_price,
               (FLOOR(((required-standard_shipping+fee)*100-0.5)*100/(100-sku_rate))+1)/100) AS candidate
-            FROM (VALUES (0.01,199.99,low_rate),(200,349.99,mid_rate),
-              (CASE WHEN low_rate IS NULL THEN 0.01 ELSE 350 END,NULL,standard_shipping)) windows(floor_price,ceiling_price,fee)
+            FROM (VALUES (0.01,${(lower - 0.01).toFixed(2)},low_rate),(${lower},${(upper - 0.01).toFixed(2)},mid_rate),
+              (CASE WHEN low_rate IS NULL THEN 0.01 ELSE ${upper} END,NULL,standard_shipping)) windows(floor_price,ceiling_price,fee)
             WHERE fee IS NOT NULL
           ) trials WHERE (ceiling_price IS NULL OR candidate<=ceiling_price)
             AND candidate-ROUND(candidate*sku_rate/100,2)>=required-standard_shipping+fee
@@ -198,17 +222,17 @@ class CostEngineService {
       ), applied AS (
       UPDATE products p SET
         calculated_product_cost=CASE WHEN c.supplier_cost_unknown THEN NULL ELSE c.product_cost END,desi=c.total_desi,calculated_shipping_cost=c.shipping_cost,
-        packaging_cost=c.packaging_cost,service_fee=COALESCE(p.service_fee,$2),
+        packaging_cost=c.packaging_cost,service_fee=${feeSQL},
         packaging_rule_id=c.packaging_rule_id,
         packaging_profile_name=c.packaging_profile_name,
         packaging_rule_source=c.packaging_rule_source,
-        calculated_total_cost=CASE WHEN NOT c.supplier_cost_unknown THEN c.product_cost+c.shipping_cost+c.packaging_cost+COALESCE(p.service_fee,$2)+COALESCE(p.target_profit,0) END,
+        calculated_total_cost=CASE WHEN NOT c.supplier_cost_unknown THEN c.product_cost+c.shipping_cost+c.packaging_cost+${feeSQL}+COALESCE(p.target_profit,0) END,
         calculated_min_price=CASE WHEN c.supplier_cost_unknown THEN NULL ELSE c.cash_minimum END,
         min_price=CASE WHEN c.supplier_cost_unknown THEN NULL ELSE c.cash_minimum END,
-        calculated_net_profit=CASE WHEN c.cash_minimum IS NULL OR p.my_price IS NULL OR p.my_price<=0 THEN NULL WHEN p.commission_rate>0 THEN ROUND(p.my_price-(CASE WHEN c.hb THEN c.net+ROUND(c.net*0.20,2) ELSE c.net END)-c.product_cost-c.shipping_cost-c.packaging_cost-COALESCE(p.service_fee,$2),2) ELSE 0 END,
-        calculated_net_margin=CASE WHEN c.cash_minimum IS NULL OR p.my_price IS NULL OR p.my_price<=0 THEN NULL WHEN p.my_price>0 AND p.commission_rate>0 THEN ROUND(((p.my_price-(CASE WHEN c.hb THEN c.net+ROUND(c.net*0.20,2) ELSE c.net END)-c.product_cost-c.shipping_cost-c.packaging_cost-COALESCE(p.service_fee,$2))/p.my_price)*100,2) ELSE 0 END,
+        calculated_net_profit=CASE WHEN c.cash_minimum IS NULL OR p.my_price IS NULL OR p.my_price<=0 THEN NULL WHEN p.commission_rate>0 THEN ROUND(p.my_price-(CASE WHEN c.hb THEN c.net+ROUND(c.net*0.20,2) ELSE c.net END)-c.product_cost-c.shipping_cost-c.packaging_cost-${feeSQL},2) ELSE 0 END,
+        calculated_net_margin=CASE WHEN c.cash_minimum IS NULL OR p.my_price IS NULL OR p.my_price<=0 THEN NULL WHEN p.my_price>0 AND p.commission_rate>0 THEN ROUND(((p.my_price-(CASE WHEN c.hb THEN c.net+ROUND(c.net*0.20,2) ELSE c.net END)-c.product_cost-c.shipping_cost-c.packaging_cost-${feeSQL})/p.my_price)*100,2) ELSE 0 END,
         needs_cost_mapping=(c.mapping_count=0 OR c.product_cost<=0 OR c.orphan_count>0 OR c.incomplete_cost_count>0),
-        data_complete=(NOT c.supplier_cost_unknown AND c.product_cost>0 AND c.total_desi>0 AND c.shipping_cost>0 AND c.packaging_rule_found AND COALESCE(p.service_fee,$2)>=0 AND p.commission_rate>0 AND (c.cash_minimum>0 AND c.cash_minimum IS NOT NULL) AND c.orphan_count=0 AND c.incomplete_cost_count=0 AND c.mapping_count>0),
+        data_complete=(NOT c.supplier_cost_unknown AND c.product_cost>0 AND c.total_desi>0 AND c.shipping_cost>0 AND c.packaging_rule_found AND ${feeSQL}>=0 AND p.commission_rate>0 AND (c.cash_minimum>0 AND c.cash_minimum IS NOT NULL) AND c.orphan_count=0 AND c.incomplete_cost_count=0 AND c.mapping_count>0),
         data_status=CASE
           WHEN c.mapping_count=0 THEN 'MAPPING_MISSING' WHEN c.orphan_count>0 THEN 'ORPHAN_MAPPING'
           WHEN c.supplier_cost_unknown THEN 'SUPPLIER_COST_UNKNOWN'

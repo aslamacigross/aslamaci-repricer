@@ -83,6 +83,7 @@ function revision(p) {
     p.economic_recipe,
     p.tariff_carrier,
     p.standard_shipping,
+    ...(p.tariff_version ? [p.tariff_version] : []),
     p.packaging_rule_id,
     p.approved,
     p.packaging_cost,

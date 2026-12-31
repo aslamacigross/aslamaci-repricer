@@ -301,6 +301,7 @@ class IndependentDispatch {
         salePrice,
         desi: Number(p.desi),
         carrier,
+        tariffVersion: p.tariff_version,
         costs,
       });
     hold(
@@ -342,6 +343,7 @@ class IndependentDispatch {
       p.hb_sku,
       p.merchant_sku,
       recipe,
+      ...(p.tariff_version ? [p.tariff_version] : []),
       costs,
 
       v.action,

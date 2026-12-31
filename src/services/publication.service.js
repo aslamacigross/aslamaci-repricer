@@ -1,3 +1,4 @@
+const { tariffPeriod } = require("../domain/trendyol-tariff");
 const crypto = require("crypto");
 const {
   calculateMinimumPrice,
@@ -112,9 +113,11 @@ class PublicationService {
     const productCost = fromMoneyMinor(recipe.total_cost_minor);
     const desi = Number(recipe.final_desi || 0);
     const packagingCost = selectPackagingCost(desi, context.packaging);
-    const serviceFee = fromMoneyMinor(
-      context.registry?.default_service_fee_minor || 0,
-    );
+    const tariffVersion =
+      marketplace === "TRENDYOL" ? context.rates?.[0]?.tariff_version : null;
+    const serviceFee =
+      tariffPeriod(tariffVersion).serviceFee ??
+      fromMoneyMinor(context.registry?.default_service_fee_minor || 0);
     const commissionRate = Number(context.commission?.commission_rate || 0);
     const carrier = context.registry?.default_carrier || "";
     const targetProfit = fromMoneyMinor(recipe.target_profit_minor || 0);
@@ -139,6 +142,7 @@ class PublicationService {
             desi,
             productCost,
             shippingCost: standard,
+            tariffVersion,
             packagingCost,
             serviceFee,
             targetProfit,

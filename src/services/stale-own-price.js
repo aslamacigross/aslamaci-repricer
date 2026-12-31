@@ -71,6 +71,7 @@ const DISPATCH_FIELDS = [
   "calculated_shipping_cost",
   "standard_shipping",
   "tariff_carrier",
+  "tariff_version",
   "recipe_id",
   "economic_recipe",
   "manual_desi_override",

@@ -1,3 +1,4 @@
+const { tariffVersionSQL } = require("../domain/trendyol-tariff");
 class PublicationRepository {
   constructor(db, withTransaction) {
     this.db = db;
@@ -98,7 +99,7 @@ class PublicationRepository {
             )
           : Promise.resolve({ rows: [] }),
         this.db.query(
-          `SELECT * FROM shipping_costs WHERE marketplace=$1 ORDER BY carrier,desi_kg`,
+          `SELECT *${target === "TRENDYOL" ? `, ${tariffVersionSQL} AS tariff_version` : ""} FROM shipping_costs WHERE marketplace=$1 ORDER BY carrier,desi_kg`,
           [target],
         ),
         this.db.query(

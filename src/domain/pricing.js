@@ -1,4 +1,5 @@
-const { priceShipping, table2 } = require("./shipping-policy");
+const { tariffPeriod } = require("./trendyol-tariff");
+const { priceShipping, table2, standardFor } = require("./shipping-policy");
 const {
   parseNumber,
   decimalToInteger,
@@ -51,17 +52,37 @@ function flatMinimum(input) {
 
 function calculateMinimumPrice(input) {
   const bands = table2(input);
+  const {
+    lower: low,
+    upper: high,
+    serviceFee,
+  } = tariffPeriod(
+    input.marketplace === "TRENDYOL" ? input.tariffVersion : null,
+  );
+  const standard = standardFor(input);
+  if (
+    input.marketplace === "TRENDYOL" &&
+    input.tariffVersion &&
+    !(standard > 0)
+  )
+    return 0;
+  if (serviceFee != null) input = { ...input, serviceFee };
   const lower = Math.max(0, Number(input.lowerPrice || 0));
   const upper = Number(input.upperPrice ?? Infinity);
-  if (!bands && !lower && upper === Infinity) return flatMinimum(input);
-  if (bands && !(input.shippingCost > 0)) return 0;
+  if (!bands && !lower && upper === Infinity)
+    return flatMinimum(
+      standard === input.shippingCost
+        ? input
+        : { ...input, shippingCost: standard },
+    );
+  if (bands && !(standard > 0)) return 0;
   const windows = bands
     ? [
-        [0.01, 199.99, bands[0]],
-        [200, 349.99, bands[1]],
-        [350, Infinity, input.shippingCost],
+        [0.01, low - 0.01, bands[0]],
+        [low, high - 0.01, bands[1]],
+        [high, Infinity, standard],
       ]
-    : [[0.01, Infinity, input.shippingCost]];
+    : [[0.01, Infinity, standard]];
   for (const [start, end, shippingCost] of windows) {
     const flat = flatMinimum({ ...input, shippingCost });
     if (!flat) continue;
@@ -73,7 +94,7 @@ function calculateMinimumPrice(input) {
       const profit = calculateNetProfit({
         ...input,
         salePrice: candidate,
-        shippingCost,
+        shippingCost: input.shippingCost,
       });
       if (cents(profit) >= cents(input.targetProfit)) return candidate;
       if (!netHB(input)) break;
@@ -115,7 +136,11 @@ function calculateNetProfit(input) {
       cents(input.productCost) -
       cents(priceShipping(input)) -
       cents(input.packagingCost) -
-      cents(input.serviceFee) -
+      cents(
+        (input.marketplace === "TRENDYOL"
+          ? tariffPeriod(input.tariffVersion).serviceFee
+          : null) ?? input.serviceFee,
+      ) -
       cents(input.otherVerifiedCosts || 0),
   );
 }
@@ -134,6 +159,7 @@ function selectShippingCost({
   marketplace,
   salePrice,
   eligible,
+  tariffVersion,
 }) {
   const roundedDesi = Math.ceil(parseNumber(desi));
   if (!(roundedDesi > 0)) return 0;
@@ -149,6 +175,7 @@ function selectShippingCost({
     marketplace,
     salePrice,
     eligible,
+    tariffVersion: tariffVersion ?? cost?.tariff_version,
     standardShipping: cost?.cost_inc_vat,
   });
 }

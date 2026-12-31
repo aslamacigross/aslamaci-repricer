@@ -129,4 +129,4 @@ async function transition(client, manifest, direction, actor) {
   );
   return changes.length;
 }
-module.exports = { plan, transition };
+module.exports = { plan, transition, normalized };
