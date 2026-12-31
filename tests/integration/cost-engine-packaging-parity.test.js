@@ -20,6 +20,9 @@ async function createFixture() {
       id BIGSERIAL PRIMARY KEY,marketplace TEXT NOT NULL,carrier TEXT NOT NULL,
       min_basket NUMERIC NOT NULL,max_basket NUMERIC NOT NULL,cost_inc_vat NUMERIC NOT NULL
     );
+    CREATE TABLE shipping_tariff_imports(
+      id BIGSERIAL PRIMARY KEY,marketplace TEXT NOT NULL,source_version TEXT NOT NULL
+    );
     CREATE TABLE shipping_costs(
       marketplace TEXT NOT NULL,carrier TEXT NOT NULL,desi_kg NUMERIC NOT NULL,
       cost_inc_vat NUMERIC NOT NULL
