@@ -81,7 +81,14 @@ async function current(c, dates) {
   assert.equal(Boolean(plan.before.selection), !!state, "Selection changed");
   if (state) {
     assert(
-      state.source === source && state.members && Array.isArray(state.waves),
+      state.source === source &&
+        state.members &&
+        Array.isArray(state.waves) &&
+        state.waves.length >= 1 &&
+        state.waves.length <= 4 &&
+        state.waves.every(
+          (stamp) => typeof stamp === "string" && /^[0-9a-f]{64}$/.test(stamp),
+        ),
       "Projection source changed",
     );
     assert.equal(
@@ -178,7 +185,9 @@ function witness(rows) {
 function next(before, source, wave, keys, identities, review, dates) {
   const waves = before?.waves ?? [],
     members = { ...before?.members };
-  assert.equal(wave, waves.length + 1, "Out of sequence");
+  // Limit a transaction to the reviewed identities. Separate slices may
+  // append to the latest wave, but cannot reopen a closed wave or skip one.
+  assert(wave === waves.length || wave === waves.length + 1, "Out of sequence");
   for (const k of keys) {
     assert(
       !Object.hasOwn(members, k.id) && identities[k.id]?.[0] === k.barcode,
@@ -186,7 +195,17 @@ function next(before, source, wave, keys, identities, review, dates) {
     );
     members[k.id] = identities[k.id];
   }
-  const sequence = [...waves, digest([wave, keys, identities, review, dates])];
+  // Keep the current tip per wave, binding every slice to its predecessor.
+  // Both replay and rollback still compare the entire before/after image.
+  const sequence = [...waves];
+  sequence[wave - 1] = digest([
+    wave,
+    keys,
+    identities,
+    review,
+    dates,
+    waves[wave - 1] ?? null,
+  ]);
   return {
     source,
     members,

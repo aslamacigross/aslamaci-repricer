@@ -548,6 +548,35 @@ async function verifyScope({
     (await q("SELECT COUNT(*)::int n FROM repricer_actions"))[0].n,
     0,
   );
+  // Capacity may require several disjoint transactions inside one economic
+  // wave. A stale planner cannot append, roll back a newer slice or skip ahead.
+  const secondKeys = keys.slice(5, 10);
+  const thirdKeys = keys.slice(10, 15);
+  const fourthKeys = keys.slice(15);
+  await assert.rejects(inspect(2, secondKeys), /Out of sequence/);
+  const staleFirst = await inspect(1, secondKeys);
+  await apply(one);
+  await assert.rejects(apply(staleFirst), /Selection changed/);
+  await assert.rejects(inspect(3, thirdKeys), /Out of sequence/);
+  const second = await inspect(1, secondKeys);
+  await assert.rejects(inspect(1, b1), /Identity repeated/);
+  assert.equal((await apply(second)).refreshed, 5);
+  assert.ok((await apply(second)).noop);
+  await assert.rejects(apply(one, "rollback"), /Selection changed/);
+  const third = await inspect(2, thirdKeys);
+  assert.equal((await apply(third)).refreshed, 5);
+  await assert.rejects(inspect(1, fourthKeys), /Out of sequence/);
+  const fourth = await inspect(2, fourthKeys);
+  await apply(fourth);
+  await assert.rejects(apply(second, "rollback"), /Selection changed/);
+  await assert.rejects(apply({ ...fourth, wave: 3 }, "rollback"));
+  for (const slice of [fourth, third, second, one]) {
+    assert.equal((await apply(slice, "rollback")).refreshed, 5);
+    assert.ok((await apply(slice, "rollback")).noop);
+  }
+  assert.deepEqual(await observer(), base);
+  assert.deepEqual(await other(), beforeHB);
+  assert.equal((await ledger()).length, 16);
   // Reversion may only remove the operator's membership, never restore old
   // earnings targets, a sale price, stock or automation mode.
   await apply(one);
