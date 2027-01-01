@@ -34,6 +34,7 @@ async function createFixture() {
       priority INTEGER NOT NULL DEFAULT 0,active BOOLEAN NOT NULL DEFAULT TRUE
     );
     CREATE TABLE products(
+      id BIGSERIAL,merchant_sku TEXT,marketplace_product_id TEXT,listing_id TEXT,
       marketplace TEXT NOT NULL,barcode TEXT NOT NULL,product_name TEXT,brand TEXT,
       category_name TEXT,commission_rate NUMERIC,my_price NUMERIC,
       manual_desi_override NUMERIC,desi NUMERIC,packaging_cost NUMERIC DEFAULT 0,

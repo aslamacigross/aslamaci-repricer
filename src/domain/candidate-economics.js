@@ -1,5 +1,5 @@
 const { createHash } = require("node:crypto");
-const { tariffVersionSQL, tariffPeriod } = require("./trendyol-tariff");
+const { listingVersionSQL, tariffPeriod } = require("./trendyol-tariff");
 const { shippingAt } = require("./shipping-policy");
 const {
   calculateNetProfit,
@@ -14,7 +14,7 @@ const carrierSQL = `COALESCE((SELECT NULLIF(value #>> '{}','') FROM system_setti
  (SELECT NULLIF(value #>> '{}','') FROM system_settings WHERE key='default_carrier'),
  '${String(env.defaultCarrier).replaceAll("'", "''")}')`;
 const tariffSQL = `${carrierSQL} AS tariff_carrier,
- CASE WHEN p.marketplace='TRENDYOL' THEN ${tariffVersionSQL} END AS tariff_version,
+ CASE WHEN p.marketplace='TRENDYOL' THEN ${listingVersionSQL} END AS tariff_version,
  (SELECT jsonb_agg(jsonb_build_array(m.cost_item_code,m.quantity,m.effective_unit_cost,ci.unit_cost,ci.unit_desi) ORDER BY m.id)
     FROM product_cost_mappings m LEFT JOIN cost_items ci ON ci.item_code=m.cost_item_code
     WHERE m.marketplace=p.marketplace AND m.barcode=p.barcode) AS economic_recipe,

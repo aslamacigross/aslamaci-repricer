@@ -1,7 +1,9 @@
 const {
   tariffPeriod,
   tariffVersionSQL,
-  standardRates,
+  GUARD,
+  scopedSQL,
+  expectedRates,
 } = require("../domain/trendyol-tariff");
 const { bandSQL, standardSQL } = require("../domain/shipping-policy");
 const { blockedGratisCostSql } = require("../domain/gratis-purchasing");
@@ -120,15 +122,31 @@ class CostEngineService {
       calendar.serviceFee != null
         ? "$2::numeric"
         : "COALESCE(p.service_fee,$2)";
-    const baseSQL = standardSQL(params[0], version);
+    // Locate the selected identity in the UPDATE statement itself. A
+    // connection cannot carry a prior wave's list over the pool boundary.
+    const mayProject = normalizedMarketplace === "TRENDYOL" && !version;
+    const choose = (build) =>
+      mayProject
+        ? `CASE WHEN ${scopedSQL} THEN ${build(GUARD)} ELSE ${build(null)} END`
+        : build(version);
+    const baseSQL = choose((v) => standardSQL(params[0], v));
+    const stillCurrent =
+      normalizedMarketplace === "TRENDYOL"
+        ? `AND ${tariffVersionSQL} IS NOT DISTINCT FROM ${version ? "'" + version + "'::text" : "NULL::text"}`
+        : "";
     // A stale standard rate invalidates band pricing as well, including cheap
     // parcels where the wrong base would otherwise be invisible until a raise.
-    const verifiedBase =
-      version && Object.hasOwn(standardRates, params[0])
-        ? `AND x.cost_inc_vat=(ARRAY[${standardRates[params[0]]
-            .slice(1)
-            .map((v) => (v == null ? "NULL" : v.toFixed(2)))
-            .join(",")}]::numeric[])[x.desi_kg::int]`
+    const standardRates = expectedRates(mayProject ? GUARD : version);
+    const grossMatches = Object.hasOwn(standardRates, params[0])
+      ? `x.cost_inc_vat=(ARRAY[${standardRates[params[0]]
+          .slice(1)
+          .map((v) => (v == null ? "NULL" : v.toFixed(2)))
+          .join(",")}]::numeric[])[x.desi_kg::int]`
+      : "FALSE";
+    const verifiedBase = mayProject
+      ? `AND (NOT (${scopedSQL}) OR ${grossMatches})`
+      : version
+        ? `AND ${grossMatches}`
         : "";
     // Concurrent writes can change the price, recipe and target while UPDATE
     // waits on a row lock. Reject the old input revision. Re-read only the
@@ -157,8 +175,8 @@ class CostEngineService {
         SELECT p.marketplace,p.barcode,p.xmin AS input_version,COALESCE(mt.product_cost,0) product_cost,
           CEIL(COALESCE(p.manual_desi_override,mt.total_desi,0)) total_desi,
           ${baseSQL} standard_shipping,
-          CASE WHEN p.marketplace='TRENDYOL' AND sc.cost_inc_vat>0 AND sc.desi_kg BETWEEN 1 AND 10 THEN ${bandSQL(0, version)} END AS low_rate,
-          CASE WHEN p.marketplace='TRENDYOL' AND sc.cost_inc_vat>0 AND sc.desi_kg BETWEEN 1 AND 10 THEN ${bandSQL(1, version)} END AS mid_rate,
+          CASE WHEN p.marketplace='TRENDYOL' AND sc.cost_inc_vat>0 AND sc.desi_kg BETWEEN 1 AND 10 THEN ${choose((v) => bandSQL(0, v))} END AS low_rate,
+          CASE WHEN p.marketplace='TRENDYOL' AND sc.cost_inc_vat>0 AND sc.desi_kg BETWEEN 1 AND 10 THEN ${choose((v) => bandSQL(1, v))} END AS mid_rate,
           COALESCE(pr.packaging_cost,0) packaging_cost,
           pr.id packaging_rule_id,pr.profile_name packaging_profile_name,
           pr.rule_scope packaging_rule_source,
@@ -241,7 +259,7 @@ class CostEngineService {
           WHEN c.total_desi<=0 THEN 'DESI_MISSING' WHEN c.shipping_cost<=0 THEN 'SHIPPING_MISSING'
           WHEN NOT c.packaging_rule_found THEN 'PACKAGING_MISSING' ELSE 'COMPLETE' END,
         updated_at=NOW()
-      FROM priced c WHERE p.marketplace=c.marketplace AND p.barcode=c.barcode AND p.xmin=c.input_version RETURNING p.barcode,p.data_complete,p.min_price,to_jsonb(p)->>'merchant_sku' AS merchant_sku,to_jsonb(p)->>'hb_sku' AS hb_sku,to_jsonb(p)->'hb_cash_economics' AS hb_cash_economics
+      FROM priced c WHERE p.marketplace=c.marketplace AND p.barcode=c.barcode AND p.xmin=c.input_version ${stillCurrent} RETURNING p.barcode,p.data_complete,p.min_price,to_jsonb(p)->>'merchant_sku' AS merchant_sku,to_jsonb(p)->>'hb_sku' AS hb_sku,to_jsonb(p)->'hb_cash_economics' AS hb_cash_economics
       )
       SELECT c.barcode,a.data_complete,a.min_price,a.merchant_sku,a.hb_sku,a.hb_cash_economics,
              a.barcode IS NULL AS conflicted

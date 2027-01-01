@@ -2,6 +2,8 @@ const {
   tariffPeriod,
   tableRate,
   standardCharge,
+  GUARD,
+  expectedRates,
   heavyCharge,
 } = require("./trendyol-tariff");
 
@@ -74,6 +76,16 @@ function bandSQL(i, version) {
 // The PDF has a separate outbound surcharge from 100 desi on five carriers.
 function standardSQL(carrier, version) {
   if (!version) return "COALESCE(sc.cost_inc_vat,0)";
+  if (version === GUARD) {
+    // The JOIN checks the old base from this exact snapshot. Calculate both
+    // gross amounts once per carrier before the query, never per listing.
+    const db = expectedRates(version);
+    if (!Object.hasOwn(db, carrier)) return "0::numeric";
+    const prices = db[carrier]
+      .slice(1)
+      .map((old, i) => standardCharge(old, carrier, i + 1, version).toFixed(2));
+    return `COALESCE((ARRAY[${prices.join(",")}]::numeric[])[sc.desi_kg::int],0)`;
+  }
   const charge = heavyCharge(carrier, 100, version);
   const {
     carriers,

@@ -12,10 +12,21 @@ const previous = require("../../data/trendyol-shipping-2026-10-05.json");
 const JAN = schedule.effectiveDate;
 const FEB = "2027-02-01";
 const CARRY = FEB + "/transport";
-const versions = [JAN, CARRY, FEB];
+// Explicit listing scenario only. Neither package events nor a server clock
+// can select this marker. During projection the official base rows stay intact.
+const GUARD = JAN + "/projection";
+const versions = [GUARD, JAN, CARRY, FEB];
 const tariffVersionSQL = `(SELECT source_version FROM shipping_tariff_imports
   WHERE marketplace='TRENDYOL' AND source_version IN ('${versions.join("','")}')
   ORDER BY id DESC LIMIT 1)`;
+// A private, explicitly installed set of listing identities may opt into
+// handover protection before JAN. Parcel events never read it. The official
+// transport book takes precedence over every projection.
+const projectionKey = "ty_listing_projection_20270104_v1";
+const scopedSQL = `COALESCE(((SELECT value -> 'members' FROM system_settings
+  WHERE key='${projectionKey}') -> (p.id::text)) =
+    jsonb_build_array(p.barcode,p.merchant_sku,p.marketplace_product_id,p.listing_id), FALSE)`;
+const listingVersionSQL = `COALESCE(${tariffVersionSQL},CASE WHEN ${scopedSQL} THEN '${GUARD}' END)`;
 const gross = (net) =>
   integerToDecimal(divideRounded(decimalToInteger(net, 2) * 6n, 5n), 2);
 const asRates = (net) =>
@@ -29,18 +40,23 @@ const asRates = (net) =>
   );
 // Keep the validated base separately. Dispatch must not trust a stale
 // database cell just because a current import header exists.
-const standardRates = Object.freeze(
-  Object.fromEntries(
-    schedule.carriers.map((carrier, i) => [
-      carrier,
-      Object.freeze(
-        schedule.rows.map((row) =>
-          row[i + 1] == null ? null : gross(row[i + 1]),
+const bookRates = (book) =>
+  Object.freeze(
+    Object.fromEntries(
+      book.carriers.map((carrier, i) => [
+        carrier,
+        Object.freeze(
+          book.rows.map((row) =>
+            row[i + 1] == null ? null : gross(row[i + 1]),
+          ),
         ),
-      ),
-    ]),
-  ),
-);
+      ]),
+    ),
+  );
+const standardRates = bookRates(schedule);
+const originalRates = bookRates(previous);
+const expectedRates = (version) =>
+  version === GUARD ? originalRates : standardRates;
 const oldRates = asRates(legacy.net),
   currentRates = asRates(terms.netTable2),
   priorityRates = asRates(terms.netTable1);
@@ -51,6 +67,20 @@ const old = Object.freeze({
   rates: oldRates,
 });
 const january = Object.freeze({ ...old, version: JAN, rates: currentRates });
+const protection = Object.freeze({
+  ...january,
+  version: GUARD,
+  rates: Object.freeze(
+    Object.fromEntries(
+      Object.entries(currentRates).map(([carrier, pair]) => [
+        carrier,
+        Object.freeze(
+          pair.map((price, i) => Math.max(price, oldRates[carrier][i])),
+        ),
+      ]),
+    ),
+  ),
+});
 const carry = Object.freeze({
   ...january,
   version: CARRY,
@@ -64,6 +94,7 @@ const february = Object.freeze({
 });
 function tariffPeriod(version) {
   if (version == null) return old;
+  if (version === GUARD) return protection;
   if (version === JAN) return january;
   if (version === CARRY) return carry;
   if (version === FEB) return february;
@@ -131,18 +162,23 @@ function standardCharge(base, carrier, weight, version) {
   const d = Math.ceil(Number(weight));
   if (!Number.isFinite(+base) || !(base > 0)) return 0;
   if (!version) return +base;
+  const checked = expectedRates(version);
   if (
     !(Number.isSafeInteger(d) && d > 0) ||
-    !Object.hasOwn(standardRates, carrier) ||
-    standardRates[carrier][d] !== +base
+    !Object.hasOwn(checked, carrier) ||
+    checked[carrier][d] !== +base
   )
     return 0;
+  if (version === GUARD) {
+    const next = standardCharge(standardRates[carrier]?.[d], carrier, d, JAN);
+    return next > 0 ? Math.max(+base, next) : 0;
+  }
   return integerToDecimal(
     decimalToInteger(base) + decimalToInteger(heavyCharge(carrier, d, version)),
   );
 }
 function recordedStandard(carrier, weight, version) {
-  const book = version ? schedule : previous;
+  const book = version && version !== GUARD ? schedule : previous;
   const d = Math.ceil(Number(weight)),
     c = book.carriers.indexOf(carrier);
   if (c < 0 || !Number.isSafeInteger(d) || d < 1) return 0;
@@ -233,9 +269,14 @@ function quoteParcel({
 }
 module.exports = {
   JAN,
+  GUARD,
+  expectedRates,
   FEB,
   CARRY,
   tariffVersionSQL,
+  listingVersionSQL,
+  projectionKey,
+  scopedSQL,
   tariffDates,
   tariffPeriod,
   standardCharge,

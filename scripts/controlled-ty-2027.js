@@ -7,7 +7,9 @@ const {
   tariffDates,
   tariffPeriod,
   tariffVersionSQL,
+  projectionKey,
   JAN,
+  GUARD,
   FEB,
   CARRY,
 } = require("../src/domain/trendyol-tariff");
@@ -22,7 +24,7 @@ const terms = require("../data/trendyol-terms-2027.json");
 const TY = "TRENDYOL";
 const digest = (data) =>
   createHash("sha256").update(JSON.stringify(data)).digest("hex");
-const phases = [null, JAN, CARRY, FEB];
+const phases = [null, GUARD, JAN, CARRY, FEB];
 const feeKey = "service_fee_trendyol";
 const source = next.source + "#" + next.sha256 + "#" + digest(terms);
 function expected(version) {
@@ -54,7 +56,17 @@ const standard = { old: expected(null), next: expected(JAN) };
 const supported = (rows) => rows.filter((r) => next.carriers.includes(r[1]));
 function toState(before, dates) {
   const calendar = tariffDates(dates.orderedAt, dates.inTransitAt);
-  const v = calendar.version;
+  const project = Object.hasOwn(dates, "projection");
+  if (project) assert(!before.selection, "Listing projection already active");
+  if (project)
+    assert(
+      dates.projection === "JANUARY_HANDOVER" &&
+        calendar.orderDay >= "2027-01-01" &&
+        calendar.orderDay < JAN &&
+        calendar.version === JAN,
+      "Unexpected projection",
+    );
+  const v = project ? GUARD : calendar.version;
   assert(
     v &&
       phases.includes(before.version) &&
@@ -63,15 +75,15 @@ function toState(before, dates) {
   );
   assert.deepEqual(
     supported(before.rates),
-    before.version ? standard.next : standard.old,
+    before.version && before.version !== GUARD ? standard.next : standard.old,
     "Unexpected TY base rates",
   );
   const book = new Map(
     standard.next.map((r) => [JSON.stringify(r.slice(1, 3)), r]),
   );
-  const rates = before.rates.map(
-    (r) => book.get(JSON.stringify(r.slice(1, 3))) || r,
-  );
+  const rates = project
+    ? before.rates
+    : before.rates.map((r) => book.get(JSON.stringify(r.slice(1, 3))) || r);
   const service = calendar.serviceFee ?? before.service;
   const changeFee =
     tariffPeriod(before.version).serviceFee !== calendar.serviceFee;
@@ -87,6 +99,7 @@ function toState(before, dates) {
   return {
     version: v,
     service,
+    selection: before.selection,
     rates,
     fees: changeFee
       ? before.fees.map(([id, barcode]) => [id, barcode, service])
@@ -96,7 +109,7 @@ function toState(before, dates) {
 async function read(client) {
   const header = (
     await client.query(
-      `SELECT ${tariffVersionSQL} version,(SELECT value FROM system_settings WHERE key=$1) service`,
+      `SELECT ${tariffVersionSQL} version,(SELECT value FROM system_settings WHERE key=$1) service,(SELECT encode(sha256(convert_to(value::text,'UTF8')),'hex') FROM system_settings WHERE key='${projectionKey}') selection`,
       [feeKey],
     )
   ).rows[0];

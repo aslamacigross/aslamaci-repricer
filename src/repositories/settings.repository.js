@@ -1,3 +1,4 @@
+const { projectionKey } = require("../domain/trendyol-tariff");
 class SettingsRepository {
   constructor(db) {
     this.db = db;
@@ -5,7 +6,7 @@ class SettingsRepository {
 
   async getAll(queryable = this.db) {
     const result = await queryable.query(
-      "SELECT key, value, description, updated_by, updated_at FROM system_settings ORDER BY key",
+      `SELECT key, value, description, updated_by, updated_at FROM system_settings WHERE key<>'${projectionKey}' ORDER BY key`,
     );
     return Object.fromEntries(result.rows.map((row) => [row.key, row.value]));
   }
@@ -13,7 +14,7 @@ class SettingsRepository {
   async list() {
     return (
       await this.db.query(
-        "SELECT key, value, description, updated_by, updated_at FROM system_settings ORDER BY key",
+        `SELECT key, value, description, updated_by, updated_at FROM system_settings WHERE key<>'${projectionKey}' ORDER BY key`,
       )
     ).rows;
   }

@@ -2,6 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const {
   JAN,
+  GUARD,
   CARRY,
   FEB,
   tariffDates,
@@ -252,5 +253,57 @@ test("HB does not use the dated TY fee or table", () => {
   assert.equal(
     calculateMinimumPrice({ ...hb, tariffVersion: FEB }),
     calculateMinimumPrice(hb),
+  );
+});
+test("An explicitly staged handover protects the higher gross rate without redating parcels", () => {
+  const s = require("../../data/trendyol-shipping-2026-10-05.json");
+  const {
+    standardCharge,
+    tariffPeriod,
+  } = require("../../src/domain/trendyol-tariff");
+  assert.equal(GUARD, "2027-01-04/projection");
+  assert.equal(tariffPeriod(GUARD).lower, 200);
+  let cells = 0,
+    oldWins = 0;
+  for (const carrier of s.carriers)
+    for (let i = 1; i < s.rows.length; i++) {
+      const a = recordedStandard(carrier, i, null);
+      const b = recordedStandard(carrier, i, JAN);
+      if (!a || !b) {
+        assert.equal(recordedStandard(carrier, i, GUARD), 0);
+        continue;
+      }
+      const expected = Math.max(a, b);
+      assert.equal(standardCharge(a, carrier, i, GUARD), expected);
+      assert.equal(recordedStandard(carrier, i, GUARD), expected);
+      if (a > b) oldWins++;
+      if (a !== b) assert.equal(standardCharge(b, carrier, i, GUARD), 0);
+      for (const price of [199.99, 200, 349.99, 350, 400]) {
+        const base = {
+          marketplace: "TRENDYOL",
+          carrier,
+          desi: i,
+          salePrice: price,
+        };
+        const amt = (version, standardShipping) =>
+          priceShipping({ ...base, standardShipping, tariffVersion: version });
+        const normal = parcel("2027-01-01", JAN, price, { carrier, desi: i });
+        assert.equal(amt(GUARD, a), Math.max(amt(null, a), normal.shipping));
+      }
+      cells++;
+    }
+  assert(cells > 3600 && oldWins > 0);
+  assert.equal(parcel("2027-01-01", "2027-01-03", 350).shipping, 98.34);
+  assert.equal(parcel("2027-01-01", JAN, 350).shipping, 133.88);
+  assert.equal(
+    priceShipping({
+      marketplace: "HEPSIBURADA",
+      carrier: "TEX",
+      desi: 1,
+      standardShipping: 11,
+      salePrice: 350,
+      tariffVersion: GUARD,
+    }),
+    11,
   );
 });
