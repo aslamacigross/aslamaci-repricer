@@ -259,3 +259,165 @@ test("HB capacity deferral preserves approval and leaves remaining actions for a
   assert.equal(result.metadata.retryAfterMs, 30000);
   assert.deepEqual(result.metadata.uploadCapacity, details);
 });
+
+// A new decision after expiry competes with older ordinary actions. The service
+// may order the available work, but it must never manufacture an action.
+function staged(id, barcode, floor = false, fields = {}) {
+  return {
+    id,
+    marketplace: "HEPSIBURADA",
+    barcode,
+    source: "AUTO",
+    status: "PENDING",
+    action: floor ? "MIN_FIYATA_TOPARLA" : "FIYAT_ARTIR",
+    old_price: floor ? "98.50" : "120.40",
+    proposed_price: floor ? "100.00" : "125.32",
+    min_price: "100.00",
+    net_profit_before: "23.44",
+    expires_at: new Date(900000),
+    safety_checks: { safe: true, economicFingerprint: "snapshot-" + id },
+    ...fields,
+  };
+}
+function hbQueue() {
+  const f = fixture({ actions: [], now: () => 10000, sleep: async () => {} });
+  let used = 0;
+  const ids = [];
+  f.service.hepsiburadaActionService.apply = async (id) => {
+    if (used >= 5)
+      throw Object.assign(new Error("capacity"), {
+        code: "HB_UPLOAD_CAPACITY_DEFERRED",
+      });
+    ++used;
+    ids.push(id);
+  };
+  const cycle = async (open, fresh = []) => {
+    f.service.actions.openAutomationActions = async () => open;
+    f.service.repricer.generate = async () => ({
+      processed: fresh.length,
+      created: fresh.length,
+      skipped: 0,
+      items: fresh,
+    });
+    used = 0;
+    ids.length = 0;
+    const res = await f.service.run();
+    assert.equal(res.successful, ids.length);
+    assert.equal(res.failed, 0);
+    return [...ids];
+  };
+  return { ...f, cycle };
+}
+const ordinary = (n = 1) =>
+  Array.from({ length: 8 }, (_, i) => staged(i + n, "P" + i));
+test("HB busy queue gives loss and oldest floor a turn, keeping three ordinary uploads", async () => {
+  const f = hbQueue();
+  const newer = [
+    staged(11, "Actisoft", true),
+    staged(12, "Obaçay", true),
+    staged(13, "Obaçay2", true, { net_profit_before: "-140.00" }),
+    staged(14, "Obaçay3", true),
+  ];
+  assert.deepEqual(await f.cycle(ordinary(), newer), [13, 1, 11, 2, 3]);
+  const rebuilt = [
+    staged(20, "A", true),
+    staged(21, "Obaçay3", true),
+    staged(22, "Obaçay", true),
+  ];
+  assert.deepEqual(await f.cycle(ordinary(30), rebuilt), [22, 30, 21, 31, 32]);
+  assert.equal(newer[1].status, "PENDING");
+});
+test("HB empty side lends capacity, ordinary order unchanged and fresh approvals are required", async () => {
+  const f = hbQueue();
+  assert.deepEqual(await f.cycle(ordinary()), [1, 2, 3, 4, 5]);
+  const many = ordinary(21).map((v) => staged(v.id, v.barcode, true));
+  assert.deepEqual(await f.cycle([], many), [21, 22, 23, 24, 25]);
+  assert.deepEqual(
+    await f.cycle(ordinary(), [staged(70, "X", true)]),
+    [70, 1, 2, 3, 4],
+  );
+  assert.ok(f.approved.includes(70));
+});
+test("HB waiting age is dropped on absence, restart and success. A conflicting price or foreign source cannot jump the queue", async () => {
+  const f = hbQueue();
+  const waiting = [
+    staged(20, "B", true),
+    staged(21, "C", true),
+    staged(22, "D", true),
+  ];
+  await f.cycle(ordinary(), waiting);
+  const invalid = [
+    { marketplace: "TRENDYOL" },
+    { source: "WEB" },
+    { reverts_action_id: 9 },
+    { old_price: 101 },
+    { proposed_price: 101 },
+    { expires_at: new Date(9999) },
+    { safety_checks: null },
+    { status: "SENDING" },
+  ].map((fields, i) => staged(31 + i, "N" + i, true, fields));
+  assert.deepEqual(await f.cycle(ordinary(), invalid), [1, 2, 3, 4, 5]);
+  const fresh = [
+    staged(40, "E", true),
+    staged(41, "A", true),
+    staged(42, "D", true),
+  ];
+  assert.deepEqual(await f.cycle(ordinary(), fresh), [40, 1, 41, 2, 3]);
+  assert.deepEqual(await hbQueue().cycle(ordinary(), fresh), [40, 1, 41, 2, 3]);
+  assert.deepEqual(
+    await f.cycle(ordinary(), [
+      staged(50, "B", true),
+      staged(51, "C", true),
+      staged(52, "D", true),
+    ]),
+    [52, 1, 50, 2, 3],
+  );
+});
+test("HB MANUAL skips and duplicate listing work cannot crowd out the ordinary queue", async () => {
+  const f = hbQueue();
+  f.service.products.get = async (barcode) => ({
+    settings: {
+      mode: barcode === "M" ? "MANUAL" : "AUTOMATIC",
+      auto_update: true,
+    },
+  });
+  const dup = staged(22, "B", true);
+  assert.deepEqual(
+    await f.cycle(ordinary().concat(dup), [
+      staged(21, "M", true, { net_profit_before: -3 }),
+      dup,
+      staged(23, "C", true),
+    ]),
+    [22, 1, 23, 2, 3],
+  );
+  assert.ok(!f.approved.includes(21));
+});
+
+test("HB a late pause or uncertain capacity never consumes another floor turn or sends again", async () => {
+  for (const code of [
+    "PRICE_DISPATCH_PAUSED",
+    "HB_UPLOAD_CAPACITY_DEFERRED",
+    "HTTP_429",
+  ]) {
+    const f = hbQueue();
+    const tried = [];
+    f.service.hepsiburadaActionService.apply = async (id) => {
+      tried.push(id);
+      throw Object.assign(new Error("hold"), { code });
+    };
+    f.service.repricer.generate = async () => ({
+      created: 1,
+      items: [staged(99, "NEG", true, { net_profit_before: -1 })],
+    });
+    f.service.actions.openAutomationActions = async () => ordinary();
+    const r = await f.service.run();
+    assert.equal(r.successful, 0);
+    assert.equal(r.metadata.attempted, 1);
+    assert.deepEqual(tried, [99]);
+    if (code === "HTTP_429") {
+      assert.equal(r.metadata.rateLimited, true);
+      assert.equal((await f.service.run()).metadata.rateLimitCooldown, true);
+      assert.deepEqual(tried, [99]);
+    }
+  }
+});

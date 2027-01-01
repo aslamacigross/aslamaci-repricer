@@ -1343,3 +1343,68 @@ for (const flagsOff of [false, true]) {
     assert.equal(posted, 1);
   });
 }
+
+test("HB busy AUTO queue selects a fresh independent floor and still uses real approval, dispatch, receipt and verification", async () => {
+  const {
+    HepsiburadaAutoRepricerService,
+  } = require("../../src/services/hepsiburada-auto-repricer.service");
+  floor.enabled = false;
+  const before = await snapshot();
+  const fresh = await generate();
+  assert.equal(fresh.action, "MIN_FIYATA_TOPARLA");
+  assert.equal(fresh.safety_checks.safe, true);
+  assert.ok(fresh.safety_checks.economicFingerprint);
+  const older = Array.from({ length: 7 }, (_, i) => ({
+    marketplace: "HEPSIBURADA",
+    barcode: "busy-" + i,
+    id: 500 + i,
+    status: "PENDING",
+    source: "AUTO",
+    action: "FIYAT_ARTIR",
+  }));
+  const order = [];
+  const svc = new HepsiburadaAutoRepricerService({
+    repricer: {
+      globalSettings: async () => ({ dryRun: false, repricerEnabled: true }),
+      generate: async () => ({ created: 0, items: [] }),
+    },
+    actions: {
+      openAutomationActions: async () => [
+        ...older,
+        ...(await actions.openAutomationActions("HEPSIBURADA", 500)),
+      ],
+      get: (id) => actions.get(id),
+    },
+    products: {
+      get: async (b, m) => {
+        order.push(b);
+        return products.get(b, m);
+      },
+    },
+    actionService: approval,
+    hepsiburadaActionService: executor,
+    hepsiburadaLearning: { verifyPendingActions: async () => ({}) },
+    hepsiburada: { livePriceUpdatesEnabled: () => true },
+  });
+  const result = await svc.run();
+  assert.equal(order[0], "FLOOR");
+  assert.equal(result.successful, 1, JSON.stringify(result));
+  assert.equal(result.failed, 0);
+  assert.equal(posted, 1);
+  const saved = await actions.get(fresh.id);
+  assert.equal(saved.status, "AWAITING_RESULT");
+  assert.ok(saved.api_response.dispatchReceipt);
+  assert.equal((await svc.run()).successful, 0);
+  assert.equal(posted, 1);
+  const verified = await executor.verifyPriceAction(saved);
+  assert.equal(verified.status, "VERIFIED");
+  assert.equal(
+    (await actions.confirmApplied(fresh.id, verified)).status,
+    "SUCCESS",
+  );
+  assert.equal(
+    +(await products.get("FLOOR", "HEPSIBURADA")).my_price,
+    +fresh.proposed_price,
+  );
+  assert.deepEqual((await snapshot()).recipes, before.recipes);
+});

@@ -1,3 +1,4 @@
+const { HepsiburadaFloorOrder } = require("../domain/hepsiburada-floor-order");
 const { safeItemError } = require("./job.service");
 
 const DEFAULT_SUBMISSION_INTERVAL_MS = 2000;
@@ -35,6 +36,7 @@ class HepsiburadaAutoRepricerService {
     this.running = false;
     this.lastAttemptStartedAt = null;
     this.rateLimitedUntil = 0;
+    this.floorOrder = new HepsiburadaFloorOrder();
   }
 
   async run() {
@@ -126,7 +128,11 @@ class HepsiburadaAutoRepricerService {
     for (const action of generated.items)
       if (action.status === "PENDING" || action.status === "APPROVED")
         actionById.set(action.id, action);
-    for (const action of actionById.values()) {
+    for (const action of this.floorOrder.order(
+      actionById.values(),
+      this.now(),
+      () => successful,
+    )) {
       try {
         if (action.marketplace !== "HEPSIBURADA") continue;
         const product = await this.products.get(action.barcode, "HEPSIBURADA");
